@@ -1,21 +1,31 @@
 // Proves the published app meets the brief, in WebKit at iPhone size, by touch only.
 // Run: npm run verify
 // VERIFY_DIR=<folder> serves another copy of the app and leaves verification/ untouched.
+// VERIFY_ONLY=<regex> runs only the checks whose name matches, and leaves verification/ untouched.
+// VERIFY_OLD_DIR=<folder> holds the version 1 app (git archive 813bd11 docs). It adds the upgrade check
+// and records scripts/v1-state.json from that app again.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webkit } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.resolve(process.env.VERIFY_DIR || path.join(ROOT, 'docs'));
-const OUT = process.env.VERIFY_DIR ? null : path.join(ROOT, 'verification');
+const OLD = process.env.VERIFY_OLD_DIR && path.resolve(process.env.VERIFY_OLD_DIR);
+const ONLY = new RegExp(process.env.VERIFY_ONLY || '');
+const OUT = process.env.VERIFY_DIR || process.env.VERIFY_ONLY ? null : path.join(ROOT, 'verification');
+const V1_FILE = path.join(ROOT, 'scripts/v1-state.json');
 const KEY = 'barbell-tracker:v1';
 const BASE = '/repo/';
-const HERO = 'Snatch + Clean & Jerk — Meso 2 Wk 3';
-const WED_10AM = new Date('2026-12-16T10:00:00-08:00').getTime(); // fixed, so weekly totals have one right answer
-const CHECK_MS = 60_000;
+const HERO = 'Week 4 Day A';
+const SETS = 21; // Week 4 Day A: 5 + 3 + 3 + 4, then 2 + 2 + 2 accessory sets
+const WED_10AM = new Date('2026-12-23T10:00:00-08:00').getTime(); // fixed, so weekly totals have one right answer
+const CHECK_MS = 120_000;
+/** [week, day, exercise, sets, reps, percent, target lb], from the spreadsheet and not from the app. */
+const TARGETS = JSON.parse(await readFile(path.join(ROOT, 'scripts/plan-targets.json'), 'utf8'));
+const ACCESSORIES = 134; // spreadsheet rows with sets but no percentage
 
 /* ---------- output ---------- */
 const lines = [];
@@ -39,19 +49,20 @@ async function eq(what, read, want, ms = 4000) {
 /* ---------- server: only answers under /repo/, like GitHub Pages ---------- */
 const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', png: 'image/png' };
 async function serve() {
-  const bad = [];
+  const bad = [], site = { root: APP, slow: {} }; // slow: { file name: ms }
   const server = http.createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
-    const file = path.join(APP, decodeURIComponent(pathname.slice(BASE.length)) || 'index.html');
+    const file = path.join(site.root, decodeURIComponent(pathname.slice(BASE.length)) || 'index.html');
     try {
-      if (!pathname.startsWith(BASE) || !file.startsWith(APP + path.sep)) throw new Error('outside');
+      if (!pathname.startsWith(BASE) || !file.startsWith(site.root + path.sep)) throw new Error('outside');
+      if (site.slow[path.basename(file)]) await sleep(site.slow[path.basename(file)]);
       const body = await readFile(file);
       res.writeHead(200, { 'content-type': MIME[path.extname(file).slice(1)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body);
     } catch { bad.push(`404 ${pathname}`); res.writeHead(404).end(); }
   });
   await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
   const stop = () => new Promise(r => { server.close(r); server.closeAllConnections(); });
-  return { url: `http://127.0.0.1:${server.address().port}${BASE}`, bad, stop };
+  return Object.assign(site, { url: `http://127.0.0.1:${server.address().port}${BASE}`, bad, stop });
 }
 
 /* ---------- one iPhone ---------- */
@@ -64,11 +75,12 @@ const problemsOf = page => {
   return seen;
 };
 
-async function device(browser, server, { width = 390, colorScheme = 'light', init, initArg, realClock = false } = {}) {
+async function device(browser, server, { width = 390, colorScheme = 'light', init, initArg, realClock = false, time = WED_10AM, state } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
     colorScheme, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
   ctx.setDefaultTimeout(8000);
-  if (!realClock) await ctx.clock.install({ time: WED_10AM });
+  if (!realClock) await ctx.clock.install({ time });
+  if (state) await ctx.addInitScript(([k, v]) => { if (location.protocol === 'http:' && !localStorage.getItem(k)) localStorage.setItem(k, v); }, [KEY, JSON.stringify(state)]);
   if (init) await ctx.addInitScript(init, initArg);
   const page = await ctx.newPage();
   const problems = problemsOf(page), dialogs = [];
@@ -86,12 +98,17 @@ async function device(browser, server, { width = 390, colorScheme = 'light', ini
     title: () => hero.getByRole('heading', { level: 2 }).innerText(),
     done: async () => (await main.innerText()).match(/\d+ of \d+ done/)?.[0],
     timer: async () => (await main.innerText()).match(/\d+:\d\d(:\d\d)?/)?.[0],
-    /** "Snatch 5×2 @ 82% Yellow" for a lift shown on screen. */
+    /** "Snatch 5×2 @ 82% · 150 lb RPE 7" for a lift shown on screen. The target may be an RPE, a heart-rate zone or both. */
     async lift(name) {
       const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const m = (await main.innerText()).match(new RegExp(`^${esc}\\s+(\\d+×.+)\\s+(Gray|Blue|Green|Yellow|Red) zone`, 'm'));
-      return m && `${name} ${m[1].trim()} ${m[2]}`;
+      const m = (await main.innerText()).match(new RegExp(`^${esc}\\s*\\n(\\d+×[^\\n]+)(?:\\n\\s*((?:RPE|Gray|Blue|Green|Yellow|Red) [^\\n]*))?`, 'm'));
+      return m && [name, m[1], m[2]].filter(Boolean).map(s => s.trim()).join(' ');
     },
+    region: name => main.getByRole('region', { name, exact: true }),
+    h1: () => main.getByRole('heading', { level: 1 }).innerText(),
+    async week(n) { await page.getByRole('navigation', { name: 'Plan weeks' }).getByRole('link', { name: new RegExp(`^Week ${n},`) }).tap(); await eq('week shown', d.h1, `Week ${n}`); },
+    async openPlan() { await d.tab('Workouts'); await main.getByRole('link', { name: 'Full plan' }).tap(); await main.getByRole('heading', { level: 1, name: /^Week/ }).waitFor(); },
+    async pick(week, day) { await d.openPlan(); await d.week(week); await d.button("Set as today's workout", d.region(`Week ${week} Day ${day}`)).tap(); await eq('picked', d.title, `Week ${week} Day ${day}`); },
     /** The four numbers on Home, as displayed. */
     async home() {
       const t = await page.getByRole('region', { name: 'Calories in and out' }).innerText();
@@ -110,6 +127,7 @@ async function device(browser, server, { width = 390, colorScheme = 'light', ini
       const box = sheet.getByRole('group', { name: `Lift ${n}`, exact: true });
       if (v.name) await box.getByLabel('Lift name').fill(v.name);
       for (const k of ['Sets', 'Reps', 'Load']) if (v[k] !== undefined) await box.getByLabel(k).fill(String(v[k]));
+      if (v.unit) await box.getByLabel('Unit').selectOption(v.unit);
       if (v.zone) await box.getByLabel('Target zone').selectOption({ label: await box.locator('option', { hasText: v.zone }).innerText() });
     },
     async save() { await d.button('Save', sheet).tap(); await sheet.waitFor({ state: 'hidden' }); },
@@ -125,16 +143,63 @@ async function device(browser, server, { width = 390, colorScheme = 'light', ini
 const checks = [];
 const check = (name, fn) => checks.push({ name, fn });
 
+/* ---------- plan weights ---------- */
+/** Nearest 5 lb of the full max, halves up, in whole numbers so there is no float rounding to agree with. */
+const nearest5 = (percent, max) => Math.floor((Math.round(percent * 10) * max + 2500) / 5000) * 5;
+const liftOf = name => (/front squat/i.test(name) ? 'front' : /back squat/i.test(name) ? 'back' : /snatch/i.test(name) ? 'snatch' : 'cj');
+const MAXES = { snatch: 185, cj: 230, back: 305, front: 255 };
+const withMaxes = m => TARGETS.map(r => [...r.slice(0, 6), nearest5(r[5], m[liftOf(r[2])])]);
+/** Ramp rows also list each step. The percentages are in the spreadsheet's Coach Cue. */
+const RAMPS = { 'Back squat: ramp': [[70, 3], [80, 2], [90, 1]], 'Front squat: ramp': [[70, 3], [80, 2], [85, 1]] };
+const rampLine = (name, m) => RAMPS[name].map(([p, reps]) => `${nearest5(p, m[liftOf(name)])} lb ×${reps}`).join(', ');
+const textLines = text => text.split('\n').map(s => s.trim()).filter(Boolean);
+/** Every "name, then sets×reps…" pair a person can read, in order. */
+const rowsIn = text => textLines(text).flatMap((line, i, all) => (/^\d+×/.test(line) ? [[all[i - 1], line]] : []));
+const same = (what, got, want) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: expected ${JSON.stringify(want)}, saw ${JSON.stringify(got)}`);
+
+/** One session's text against the spreadsheet rows for it. Returns how many weighted and accessory rows it had. */
+function sessionMatches(where, text, want, maxes) {
+  const rows = rowsIn(text), loaded = rows.filter(r => /[@%]|\b(lb|kg)\b/.test(r[1])), light = rows.filter(r => !loaded.includes(r));
+  same(where, loaded, want.map(([, , name, sets, reps, percent, lb]) => [name, `${sets}×${reps} @ ${percent}% · ${lb} lb`]));
+  const others = textLines(text).filter(l => /\d\s*(lb|kg)\b/.test(l) && !/^\d+×/.test(l) && !/then jump 5 lb/.test(l)); // the last is coaching text
+  same(`${where}, other weights`, others, want.filter(r => RAMPS[r[2]]).map(r => rampLine(r[2], maxes)));
+  return { loaded: loaded.length, light: light.length };
+}
+
+/** Walks the 14 weeks by touch, and with `details` every Workout Detail too. */
+async function planMatches(d, maxes = MAXES, details = false) {
+  const rows = withMaxes(maxes), n = { loaded: 0, light: 0, pages: 0, loadedOnDetail: 0, lightOnDetail: 0 };
+  await d.openPlan();
+  for (let week = 1; week <= 14; week++) {
+    await d.week(week);
+    const page = textLines(await d.main.innerText()), before = n.loaded; let ramps = 0;
+    for (const day of ['A', 'B', 'C']) {
+      const want = rows.filter(r => r[0] === week && r[1] === day), name = `Week ${week} Day ${day}`;
+      const got = sessionMatches(`Plan ${name}`, await d.region(name).innerText(), want, maxes);
+      n.loaded += got.loaded; n.light += got.light; ramps += want.filter(r => RAMPS[r[2]]).length;
+      if (!details) continue;
+      await d.region(name).getByRole('link').tap(); await eq('Detail opened', d.h1, name);
+      const text = await d.main.innerText(), seen = sessionMatches(`Detail ${name}`, text, want, maxes);
+      const plates = textLines(text).filter(l => l.startsWith('Each side ')).map(l => 45 + 2 * l.slice(10).split(' + ').reduce((s, p) => s + Number(p), 0));
+      same(`${name}, bar plus plates`, plates, want.filter(r => r[4] !== '3/2/1').map(r => r[6])); // ramp rows list a weight per set instead
+      n.pages++; n.loadedOnDetail += seen.loaded; n.lightOnDetail += seen.light;
+      await d.page.goBack(); await eq('back on the plan', d.h1, `Week ${week}`);
+    }
+    // Nothing outside the three cards may carry a weight, except the note on rounding.
+    same(`Week ${week}, rows with a percentage`, page.filter(l => l.includes('@')).length, n.loaded - before);
+    same(`Week ${week}, lines with a weight`, page.filter(l => /\d\s*(lb|kg)\b/.test(l) && !/nearest 5 lb/.test(l)).length, n.loaded - before + ramps);
+  }
+  return n;
+}
+
+const WEEK4A = ['Snatch from floor 5×2 @ 73% · 135 lb RPE 7', 'Hang snatch (above knee) 3×3 @ 68% · 125 lb RPE 6.5', 'Snatch pull from floor 3×2 @ 86% · 160 lb RPE 7', 'Back squat 4×4 @ 72% · 220 lb RPE 7'];
+const heroLifts = async d => { const out = []; for (const s of WEEK4A) out.push(await d.lift(s.split(/ \d+×/)[0])); return out; };
+
 check('1 Today hero shows the planned session', async t => {
   const d = await t.device(); await d.open();
   const title = await eq('title', d.title, HERO);
-  const lifts = [];
-  for (const [name, rx] of [['Snatch', '5×2 @ 82%'], ['Clean & Jerk', '4×1+1 @ 85%'], ['Front Squat', '3×3 @ 80%']]) {
-    const got = await d.lift(name);
-    ok(got?.startsWith(`${name} ${rx} `), `${name}: expected "${rx}" and a zone, saw ${got}`);
-    lifts.push(got);
-  }
-  return `${title}; ${lifts.join('; ')}`;
+  await eq('lifts', () => heroLifts(d), WEEK4A);
+  return `${title}; ${WEEK4A.join('; ')}`;
 });
 
 check('2 Sets tick, move the bar, survive reload, untick', async t => {
@@ -142,23 +207,23 @@ check('2 Sets tick, move the bar, survive reload, untick', async t => {
   const bar = d.page.getByRole('progressbar', { name: 'Sets completed' });
   const shot = () => bar.screenshot({ animations: 'disabled' });
   const value = () => bar.getAttribute('aria-valuenow');
-  await eq('start', d.done, '0 of 12 done'); // 5 + 4 + 3
+  await eq('start', d.done, `0 of ${SETS} done`);
   const empty = await shot();
-  await d.set('Snatch', 1).tap(); await eq('one set', d.done, '1 of 12 done');
+  await d.set('Snatch from floor', 1).tap(); await eq('one set', d.done, `1 of ${SETS} done`);
   const one = await shot();
-  await d.set('Front Squat', 3).tap(); await eq('two sets', d.done, '2 of 12 done'); await eq('bar value', value, '2');
+  await d.set('Back squat', 3).tap(); await eq('two sets', d.done, `2 of ${SETS} done`); await eq('bar value', value, '2');
   const two = await shot();
   ok(!empty.equals(one) && !one.equals(two), 'the bar looks the same after ticking a set');
   await d.page.reload();
-  await eq('after reload', d.done, '2 of 12 done');
+  await eq('after reload', d.done, `2 of ${SETS} done`);
   ok((await shot()).equals(two), 'the bar looks different after reload');
-  ok(await d.set('Snatch', 1).isChecked() && await d.set('Front Squat', 3).isChecked() && !await d.set('Snatch', 2).isChecked(), 'the wrong sets are ticked after reload');
-  await d.set('Snatch', 1).tap(); await d.set('Front Squat', 3).tap();
-  await eq('unticked', d.done, '0 of 12 done'); await eq('bar value', value, '0');
+  ok(await d.set('Snatch from floor', 1).isChecked() && await d.set('Back squat', 3).isChecked() && !await d.set('Snatch from floor', 2).isChecked(), 'the wrong sets are ticked after reload');
+  await d.set('Snatch from floor', 1).tap(); await d.set('Back squat', 3).tap();
+  await eq('unticked', d.done, `0 of ${SETS} done`); await eq('bar value', value, '0');
   await d.page.mouse.move(0, 0);
   ok((await shot()).equals(empty), 'the bar did not return to empty');
-  await d.page.reload(); await eq('unticked after reload', d.done, '0 of 12 done');
-  return '0 > 1 > 2 of 12, reload 2 of 12, untick 0 of 12, bar redraws each time';
+  await d.page.reload(); await eq('unticked after reload', d.done, `0 of ${SETS} done`);
+  return `0 > 1 > 2 of ${SETS}, reload keeps 2, untick 0, bar redraws each time`;
 });
 
 check('3 Live timer counts from its start through a restart, Completed stops it', async t => {
@@ -175,6 +240,7 @@ check('3 Live timer counts from its start through a restart, Completed stops it'
   await d.open(); const back = await eq('reopened 1:02:00 later', d.timer, '1:02:05');
   await d.ctx.clock.runFor(10_000); await eq('still counting', d.timer, '1:02:15');
   await d.status('Completed');
+  await d.main.getByRole('link', { name: `${HERO} done` }).tap(); await eq('finished session opens', d.h1, HERO); // the hero has moved on
   await d.ctx.clock.fastForward('10:00'); const end = await eq('10 min after Completed', d.timer, '1:02:15');
   await d.page.reload(); await eq('Completed, after reload', d.timer, '1:02:15');
   ok(await d.button('Completed').getAttribute('aria-pressed') === 'true', 'Completed is not selected after reload');
@@ -183,14 +249,14 @@ check('3 Live timer counts from its start through a restart, Completed stops it'
 
 check("4 Edit today's workout and add a new one", async t => {
   const d = await t.device(); await d.open();
-  await d.set('Snatch', 1).tap();
+  await d.set('Snatch from floor', 1).tap();
   await d.button('Edit', d.hero).tap();
   await d.fillLift(1, { Sets: 6, Load: 84 });
   await d.button('+ Add lift', d.sheet).tap();
-  await d.fillLift(4, { name: 'Snatch Pull', Sets: 4, Reps: '3', Load: 95, zone: 'Red' });
+  await d.fillLift(8, { name: 'Snatch Pull', Sets: 4, Reps: '3', Load: 95, zone: 'Red' });
   await d.save();
-  const edited = async () => [await d.lift('Snatch'), await d.lift('Snatch Pull'), await d.done()];
-  const want = ['Snatch 6×2 @ 84% Yellow', 'Snatch Pull 4×3 @ 95% Red', '1 of 17 done'];
+  const edited = async () => [await d.lift('Snatch from floor'), await d.lift('Snatch Pull'), await d.done()];
+  const want = ['Snatch from floor 6×2 @ 84% · 155 lb RPE 7', 'Snatch Pull 4×3 @ 95% · 175 lb Red zone, 90–100% max HR', `1 of ${SETS + 5} done`];
   await eq('edited', edited, want); await d.page.reload(); await eq('edited, after reload', edited, want);
 
   await d.button(/new/i, d.hero).tap();
@@ -201,7 +267,7 @@ check("4 Edit today's workout and add a new one", async t => {
   await d.tab('Workouts');
   for (const name of ['Evening Pulls', HERO]) await d.main.getByRole('link', { name }).first().waitFor();
   await d.main.getByRole('link', { name: 'Evening Pulls' }).tap();
-  await eq('new workout', () => d.lift('Clean Pull').then(s => s?.replace(/ \w+$/, '')), 'Clean Pull 3×2 @ 100%');
+  await eq('new workout', () => d.lift('Clean Pull').then(s => s?.replace(/ \w+ zone.*$/, '')), 'Clean Pull 3×2 @ 100% · 230 lb');
   return `${want.join('; ')}; new "Evening Pulls" saved, hero is now "${heroNow}"`;
 });
 
@@ -232,9 +298,9 @@ check('5 Workout Detail saves effort, HR, notes and draws the zone bar', async t
 
   await d.tab('Workouts');
   const past = d.main.locator('h2:has-text("Recent") + section a').first();
-  const pastTitle = (await past.innerText()).split('\n').find(s => s.includes('—'));
-  await past.tap(); await eq('past workout opens', () => d.main.getByRole('heading', { level: 1 }).innerText(), pastTitle);
-  return `all 9 fields kept; bar ${drawn} for 10/20/30/25/5 min`;
+  const pastTitle = (await past.innerText()).split('\n').find(s => s.startsWith('Week '));
+  await past.tap(); await eq('past workout opens', d.h1, pastTitle);
+  return `all 9 fields kept; opened past ${pastTitle}; bar ${drawn} for 10/20/30/25/5 min`;
 });
 
 check('6 + Meal and + Burn do exact arithmetic on Home', async t => {
@@ -326,40 +392,43 @@ check('9 Workouts tab: lists, weekly totals, new, set as today', async t => {
   const d = await t.device(); await d.open('#/workouts');
   const list = name => d.main.locator(`h2:has-text("${name}") + section a`);
   const totals = async () => {
-    const s = await d.main.innerText(), n = label => s.match(new RegExp(`([\\d,/]+)\\s+${label}`))?.[1];
-    return { sessions: n('Sessions'), sets: +n('Sets'), minutes: +n('Minutes'), meps: +n('MEPs') };
+    const s = await d.main.innerText(), n = label => Number(s.match(new RegExp(`([\\d,]+)\\s+${label}`))?.[1].replace(',', ''));
+    return { sessions: n('Sessions'), sets: n('Sets'), minutes: n('Minutes'), meps: n('MEPs') };
   };
-  const recent = await list('Recent').count(), upcoming = await list('Upcoming').count();
-  ok(recent >= 2 && upcoming >= 2, `${recent} recent, ${upcoming} upcoming`);
-  // This week is Mon Dec 14 to Sun Dec 20. The one finished session in it supplies the starting totals.
-  const thisWeek = d.main.getByRole('link').filter({ hasText: /(?<!\d)(1[4-9]|20)\s*Dec/ });
-  const finished = thisWeek.filter({ hasText: /\d+\/\d+/ }), n = await thisWeek.count();
-  ok(await finished.count() === 1, 'expected one finished session this week');
-  const sets = Number((await finished.innerText()).match(/(\d+)\/\d+/)[1]);
-  await finished.tap();
-  let minutes = 0; for (const z of ['Gray', 'Blue', 'Green', 'Yellow', 'Red']) minutes += Number(await d.main.getByLabel(`${z} zone minutes`).inputValue());
-  const meps = Number(await d.main.getByLabel('MEPs').inputValue());
-  await d.tab('Workouts'); await eq('week at start', totals, { sessions: `1/${n}`, sets, minutes, meps });
+  await eq('recent: nine sessions from weeks 1 to 3', () => list('Recent').count(), 9);
+  // This week is Mon Dec 21 to Sun Dec 27. Week 3 was lifted Dec 14 to 17, so nothing counts yet.
+  await eq('week at start', totals, { sessions: 0, sets: 0, minutes: 0, meps: 0 });
 
-  await d.tab('Today'); for (const s of [1, 2, 3]) await d.set('Snatch', s).tap();
-  await d.status('Live'); await d.ctx.clock.fastForward('45:00'); await d.status('Completed');
-  await d.hero.getByRole('link', { name: HERO }).tap(); await d.main.getByLabel('MEPs').fill('100');
+  await d.tab('Today'); await d.button('Check all Snatch from floor sets').tap(); await d.status('Completed');
+  await d.main.getByRole('link', { name: `${HERO} done` }).tap();
+  for (const [z, m] of [['Gray', 10], ['Blue', 20], ['Green', 30], ['Yellow', 15], ['Red', 5]]) await d.main.getByLabel(`${z} zone minutes`).fill(String(m));
+  await d.main.getByLabel('MEPs').fill('200');
+  await d.tab('Workouts'); await eq('week after 5 sets, 80 zone minutes, 200 MEPs', totals, { sessions: 1, sets: 5, minutes: 80, meps: 200 });
+
+  await d.tab('Today'); for (const s of [1, 2, 3]) await d.set('Front squat', s).tap();
+  await d.status('Live'); await d.ctx.clock.fastForward('45:00');
+  await d.hero.getByRole('link', { name: 'Week 4 Day B' }).tap(); await d.main.getByLabel('MEPs').fill('100'); await d.status('Completed');
   await d.tab('Workouts');
-  const week = await eq('week after 3 sets, 45 min, 100 MEPs', totals, { sessions: `2/${n}`, sets: sets + 3, minutes: minutes + 45, meps: meps + 100 });
+  const week = await eq('week after 3 more sets, 45 min, 100 MEPs', totals, { sessions: 2, sets: 8, minutes: 125, meps: 300 });
+  await eq('recent', () => list('Recent').count(), 11);
 
-  await d.button('+ New Workout').tap();
-  await d.sheet.getByLabel('Title').fill('Saturday Pulls'); await d.sheet.getByLabel('Date').fill('2026-12-19');
-  await d.fillLift(1, { name: 'Clean Pull' }); await d.save(); await d.page.reload();
-  await list('Upcoming').filter({ hasText: 'Saturday Pulls' }).waitFor();
+  for (const [title, date] of [['Sunday Jerks', '2026-12-27'], ['Saturday Pulls', '2026-12-26']]) {
+    await d.button('+ New Workout').tap();
+    await d.sheet.getByLabel('Title').fill(title); await d.sheet.getByLabel('Date').fill(date);
+    await d.fillLift(1, { name: 'Clean Pull' }); await d.save();
+  }
+  await d.page.reload();
+  const upcoming = () => list('Upcoming').evaluateAll(as => as.map(a => a.innerText.match(/S\w+ (Jerks|Pulls)/)?.[0]));
+  await eq('upcoming, soonest first', upcoming, ['Saturday Pulls', 'Sunday Jerks']);
 
-  const next = list('Upcoming').first(), title = (await next.innerText()).split('\n').find(s => s.includes('—'));
-  await next.tap(); await d.button("Set as today's workout").tap();
-  await d.tab('Today'); await eq('hero', d.title, title); await d.page.reload(); await eq('hero after reload', d.title, title);
-  return `${recent} recent, ${upcoming} upcoming; week ${JSON.stringify(week)}; hero became "${title}"`;
+  await list('Upcoming').first().tap(); await d.button("Set as today's workout").tap();
+  await d.tab('Today'); await eq('hero', d.title, 'Saturday Pulls'); await d.page.reload(); await eq('hero after reload', d.title, 'Saturday Pulls');
+  await d.tab('Workouts'); await eq('left in upcoming', upcoming, ['Sunday Jerks']);
+  return `9 then 11 recent, 2 upcoming; week ${JSON.stringify(week)}; hero became "Saturday Pulls"`;
 });
 
 const usedApp = async d => { // leaves something in every part of the state
-  await d.open(); await d.set('Snatch', 1).tap(); await d.quick('Meal', 'Eggs "over easy" & toast', 420); await d.quick('Burn', 'Walk', 130, 30);
+  await d.open(); await d.set('Snatch from floor', 1).tap(); await d.quick('Meal', 'Eggs "over easy" & toast', 420); await d.quick('Burn', 'Walk', 130, 30);
   await d.hero.getByRole('link', { name: HERO }).tap();
   await d.main.getByLabel('Red zone minutes').fill('7'); await d.main.getByLabel('Session notes').fill('Zürich 💪 line one\nline two');
   await d.open('#/settings');
@@ -384,7 +453,7 @@ check('10a Export then import into a fresh phone round-trips', async t => {
     ok(JSON.stringify(await b.stored()) !== JSON.stringify(state), 'the fresh phone already had this state');
     await b.importFile('backup.json', json);
     await eq('stored state', b.stored, state);
-    await b.tab('Today'); await eq('Home', b.home, { in: 420, out: 130, net: 290, min: 30 }); await eq('sets', b.done, '1 of 12 done');
+    await b.tab('Today'); await eq('Home', b.home, { in: 420, out: 130, net: 290, min: 30 }); await eq('sets', b.done, `1 of ${SETS} done`);
     await b.page.reload(); await eq('state after reload', b.stored, state);
     seen.push(`${how} ${json.length} bytes`);
   }
@@ -408,32 +477,38 @@ check('10b Invalid backups are refused and change nothing', async t => {
 });
 
 check('10c Hostile backup renders as plain text', async t => {
-  const d = await t.device(); await d.open('#/settings');
   const evil = '"\'><img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
-  const poison = v => (typeof v === 'string' ? (/^\d{4}-\d\d-\d\d$|^(meal|burn|note|scheduled|live|completed)$/.test(v) ? v : evil) : Array.isArray(v) ? v.map(poison)
+  const keep = /^\d{4}-\d\d-\d\d$|^(meal|burn|note|scheduled|live|completed|snatch|plan-w4-b)$/;
+  const poison = v => (typeof v === 'string' ? (keep.test(v) ? v : evil) : Array.isArray(v) ? v.map(poison)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, poison(x)])) : v);
-  const day = '2026-12-16', ts = WED_10AM;
-  const state = { v: 1, todayId: 'w1', goals: { in: evil, out: evil, min: evil },
-    workouts: [{ id: 'w1', title: 'a', date: day, duration: 60, notes: 'a', status: 'scheduled', meps: evil, avgHr: evil, zones: { gray: evil, red: 5 }, lifts: [{ name: 'a', sets: 3, reps: 'a', load: evil, unit: 'a', zone: 'a', done: [] }] },
-      { id: 'w2', title: 'a', date: evil, status: evil, lifts: [{ name: 'a', sets: 3, reps: 'a' }] }],
-    entries: ['meal', 'burn', 'note'].map((type, i) => ({ id: `e${i}`, type, text: 'a', ts, day, kcal: 100, min: 5 })) };
-  const hostile = poison(state);
-  hostile.todayId = hostile.workouts[0].id; hostile.workouts[1].id = `2${evil}`;
-  hostile.entries.forEach((e, i) => { e.id = `${i}${evil}`; });
-  await d.importFile('hostile.json', JSON.stringify(hostile));
-  const inert = async where => {
-    const hit = await d.page.evaluate(() => ({ pwned: window.pwned, tags: document.querySelectorAll('img,main script,dialog script,[onerror]').length }));
-    ok(!hit.pwned && !hit.tags, `${where}: markup came alive ${JSON.stringify(hit)}`);
-  };
-  await d.hero.getByRole('heading', { level: 2 }).filter({ hasText: '<img src=x' }).waitFor(); await inert('Today');
-  await d.button('Edit', d.hero).tap(); await d.sheet.waitFor(); await inert('editor'); await d.button('Cancel', d.sheet).tap();
-  await d.hero.getByRole('link').first().tap(); await d.main.getByLabel('Session notes').waitFor(); await inert('Detail');
-  await d.tab('Workouts'); await d.main.getByRole('link').first().waitFor(); await inert('Workouts');
-  await d.tab('Log'); await eq('log rows', () => d.main.getByRole('button', { name: /^Delete / }).count(), 3); await inert('Log');
-  await d.main.getByRole('button').filter({ hasText: '<img src=x' }).first().tap(); await d.sheet.waitFor(); await inert('entry sheet'); await d.button('Cancel', d.sheet).tap();
-  await d.main.getByRole('button', { name: /^Delete / }).first().tap(); await inert('toast');
-  await d.open('#/settings'); await inert('Settings');
-  return 'imported, shown literally on Today, editor, Detail, Workouts, Log, entry sheet, toast, Settings; 0 injected elements';
+  const day = '2026-12-23', ts = WED_10AM;
+  for (const v of [1, 2]) {
+    const d = await t.device(); await d.open('#/settings');
+    const lift = { name: 'a', sets: 3, reps: 'a', load: evil, unit: 'a', zone: 'a', rpe: evil, cue: 'a', done: [] };
+    const state = { v, todayId: 'w1', goals: { in: evil, out: evil, min: evil }, maxes: { snatch: evil, cj: evil, back: evil, front: evil },
+      workouts: [{ id: 'w1', title: 'a', date: day, duration: 60, notes: 'a', status: 'scheduled', meps: evil, avgHr: evil, zones: { gray: evil, red: 5 }, lifts: [lift] },
+        { id: 'w2', title: 'a', date: evil, status: evil, lifts: [{ name: 'a', sets: 3, reps: 'a' }] },
+        { id: 'plan-w4-b', title: 'a', status: evil, notes: 'a', lifts: [{ ...lift, load: 70, unit: 'snatch' }, lift] }],
+      entries: ['meal', 'burn', 'note'].map((type, i) => ({ id: `e${i}`, type, text: 'a', ts, day, kcal: 100, min: 5 })) };
+    const hostile = poison(state);
+    hostile.todayId = hostile.workouts[0].id; hostile.workouts[1].id = `2${evil}`;
+    hostile.entries.forEach((e, i) => { e.id = `${i}${evil}`; });
+    await d.importFile('hostile.json', JSON.stringify(hostile));
+    const inert = async where => {
+      const hit = await d.page.evaluate(() => ({ pwned: window.pwned, tags: document.querySelectorAll('img,main script,dialog script,[onerror]').length }));
+      ok(!hit.pwned && !hit.tags, `${where}, v${v}: markup came alive ${JSON.stringify(hit)}`);
+    };
+    await d.hero.getByRole('heading', { level: 2 }).filter({ hasText: '<img src=x' }).waitFor(); await inert('Today');
+    await d.button('Edit', d.hero).tap(); await d.sheet.waitFor(); await inert('editor'); await d.button('Cancel', d.sheet).tap();
+    await d.hero.getByRole('link').first().tap(); await d.main.getByLabel('Session notes').waitFor(); await inert('Detail');
+    await d.tab('Workouts'); await d.main.getByRole('link').first().waitFor(); await inert('Workouts');
+    await d.openPlan(); await d.main.getByText('<img src=x').first().waitFor(); await inert('Plan');
+    await d.tab('Log'); await eq('log rows', () => d.main.getByRole('button', { name: /^Delete / }).count(), 3); await inert('Log');
+    await d.main.getByRole('button').filter({ hasText: '<img src=x' }).first().tap(); await d.sheet.waitFor(); await inert('entry sheet'); await d.button('Cancel', d.sheet).tap();
+    await d.main.getByRole('button', { name: /^Delete / }).first().tap(); await inert('toast');
+    await d.open('#/settings'); await inert('Settings');
+  }
+  return 'v1 and v2 files shown literally on Today, editor, Detail, Workouts, Plan, Log, entry sheet, toast, Settings; 0 injected elements';
 });
 
 check('11 Installable on iPhone: manifest, icons, meta, relative paths', async t => {
@@ -460,7 +535,7 @@ check('11 Installable on iPhone: manifest, icons, meta, relative paths', async t
   ok(head.meta['apple-mobile-web-app-capable'] === 'yes', 'apple-mobile-web-app-capable missing');
   for (const k of ['apple-mobile-web-app-title', 'apple-mobile-web-app-status-bar-style']) ok(head.meta[k], `${k} missing`);
   const absolute = [];
-  for (const [f, re] of [['index.html', /(?:src|href)\s*=\s*["']\/[^"']*/g], ['styles.css', /url\(\s*["']?\/[^)]*/g], ['app.js', /["'`]\/[\w./-]+\.\w+["'`]/g], ['sw.js', /["'`]\/[^"'`]*["'`]/g], ['manifest.json', /"(?:src|start_url|scope|id)"\s*:\s*"\/[^"]*/g]])
+  for (const [f, re] of [['index.html', /(?:src|href)\s*=\s*["']\/[^"']*/g], ['styles.css', /url\(\s*["']?\/[^)]*/g], ['app.js', /["'`]\/[\w./-]+\.\w+["'`]/g], ['plan.js', /["'`]\/[\w./-]+\.\w+["'`]/g], ['sw.js', /["'`]\/[^"'`]*["'`]/g], ['manifest.json', /"(?:src|start_url|scope|id)"\s*:\s*"\/[^"]*/g]])
     absolute.push(...((await get(f)).toString().match(re) || []).map(m => `${f}: ${m}`));
   ok(!absolute.length, `absolute paths: ${absolute}`);
   return `touch icon ${touch}; manifest icons ${sizes.join(', ')}; start_url ${manifest.start_url}; no absolute paths`;
@@ -487,7 +562,7 @@ check('13 Fits 390 and 320 px, controls at least 44 px tall', async t => {
   for (const width of [390, 320]) {
     const d = await t.device({ width }); await d.open();
     await d.quick('Meal', 'Salmon with roasted potatoes and greens', 12590); await d.quick('Burn', 'Lifting session', 10420, 75);
-    await d.set('Snatch', 1).tap(); await d.status('Live'); await d.ctx.clock.fastForward('01:12:33');
+    await d.set('Snatch from floor', 1).tap(); await d.status('Live'); await d.ctx.clock.fastForward('01:12:33');
     const measure = async where => {
       await d.page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
       const r = await d.page.evaluate(vw => {
@@ -507,15 +582,19 @@ check('13 Fits 390 and 320 px, controls at least 44 px tall', async t => {
       for (const [name, h] of r.taps) { shortest = Math.min(shortest, h); if (h < 43.99) problems.push(`${where} at ${width}: ${name} is ${h.toFixed(1)} px tall`); }
     };
     await measure('Today');
+    await d.button(/^Show accessory work/).tap(); await measure('Today with accessory work');
     await d.button('Edit', d.hero).tap(); await d.sheet.waitFor(); await measure('editor sheet'); await d.button('Cancel', d.sheet).tap();
     await d.button('+ Burn').tap(); await d.sheet.waitFor(); await measure('burn sheet'); await d.button('Cancel', d.sheet).tap();
     await d.hero.getByRole('link', { name: HERO }).tap(); await d.main.getByLabel('Session notes').waitFor();
+    ok((await d.main.innerText()).includes('135 lb'), 'Detail is not a plan session with weights');
     for (const z of ['Gray', 'Blue', 'Green', 'Yellow', 'Red']) await d.main.getByLabel(`${z} zone minutes`).fill('120');
     await measure('Detail');
     await d.tab('Workouts'); await d.button('+ New Workout').waitFor(); await measure('Workouts');
+    await d.openPlan(); await d.week(4); await measure('Plan week 4'); await d.week(14); await measure('Plan week 14');
+    await d.region('Week 14 Day A').getByRole('link').tap(); await d.main.getByLabel('Session notes').waitFor(); await measure('Detail week 14');
     await d.tab('Log'); await d.button('Log meal').waitFor(); await measure('Log meal');
     await d.button('Training note').tap(); await measure('Log note');
-    await d.open('#/settings'); await d.button(/^Export/).waitFor(); await measure('Settings');
+    await d.open('#/settings'); await d.button(/^Export/).waitFor(); await d.main.getByLabel(/^Snatch/).fill('195'); await d.button('Save maxes').tap(); await d.button(/^Reset to 185/).waitFor(); await measure('Settings');
   }
   ok(!problems.length, [...new Set(problems)].join(' | '));
   return `${views} views, ${controls} controls, shortest ${shortest.toFixed(1)} px, no sideways scroll`;
@@ -530,7 +609,7 @@ check('14 New day starts at zero and keeps yesterday', async t => {
   await d.page.reload(); await eq('00:02, reopened', d.home, zero);
   await d.tab('Log');
   for (const name of ['Wednesday lunch', 'Wednesday walk']) await d.button(`Delete ${name}`).waitFor();
-  const heading = await d.main.locator('h2:has(+ section)', { hasText: 'Dec 16' }).innerText();
+  const heading = await d.main.locator('h2:has(+ section)', { hasText: 'Dec 23' }).innerText();
   ok(/700 in/.test(heading), `yesterday's heading is ${heading}`);
   await d.tab('Today'); await d.quick('Meal', 'Thursday eggs', 300); await eq('new day adds up alone', d.home, { in: 300, out: 0, net: 300, min: 0 });
   return `700/200 until midnight, then 0/0; Log still shows "${heading.replace(/\s+/g, ' ')}"`;
@@ -542,12 +621,12 @@ check('15 Opens offline after one visit', async t => {
   const ready = await d.page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(r => r.active.state), new Promise(r => setTimeout(r, 10_000, 'never became ready'))]));
   await eq(`service worker (${ready})`, () => d.page.evaluate(() => navigator.serviceWorker.controller?.state), 'activated');
   ok(!d.problems.length, d.problems.join(' | '));
-  await d.set('Snatch', 1).tap();
+  await d.set('Snatch from floor', 1).tap();
   await t.server.stop();
   ok(await fetch(t.server.url).then(() => false, () => true), 'the server still answers, so this would prove nothing');
-  await d.page.reload(); await eq('offline title', d.title, HERO); await eq('offline sets', d.done, '1 of 12 done');
+  await d.page.reload(); await eq('offline title', d.title, HERO); await eq('offline sets', d.done, `1 of ${SETS} done`);
   const styled = await d.button('Edit', d.hero).evaluate(e => getComputedStyle(e).borderRadius); ok(styled !== '0px', 'opened offline without its styles');
-  await d.set('Snatch', 2).tap(); await d.page.reload(); await eq('offline change kept', d.done, '2 of 12 done');
+  await d.set('Snatch from floor', 2).tap(); await d.page.reload(); await eq('offline change kept', d.done, `2 of ${SETS} done`);
   const offline = d.problems.filter(p => !/^request failed|^console: (Failed to load resource|.*(Could not connect|network))/i.test(p)); // the dead server itself
   ok(!offline.length, offline.join(' | ')); d.problems.length = 0;
   return 'server stopped, reloaded twice, sets ticked offline were kept';
@@ -602,33 +681,352 @@ check('19 Calories in text: decimals and several figures', async t => {
 
 check('20 Setting another workout as today pauses the live one', async t => {
   const d = await t.device(); await d.open(); await d.status('Live'); await d.ctx.clock.runFor(5000);
-  await d.tab('Workouts'); await d.main.getByRole('link', { name: /Back Squat \+ Jerk/ }).tap();
+  await d.tab('Workouts'); await d.main.getByRole('link', { name: 'Week 4 Day B' }).tap();
   await d.button("Set as today's workout").tap(); await d.ctx.clock.fastForward('10:00');
   await d.tab('Workouts'); await d.main.getByRole('link', { name: HERO }).tap();
   return `first session reads ${await eq('paused timer', d.timer, '00:05')} ten minutes later`;
 });
 
+check('22 Opens on Week 4 Day A with its weights, whatever the date', async t => {
+  const seen = [];
+  for (const day of ['2026-12-23', '2027-01-20', '2026-11-30']) {
+    const d = await t.device({ time: new Date(`${day}T10:00:00-08:00`).getTime() }); await d.open();
+    await eq(`title on ${day}`, d.title, HERO); await eq(`lifts on ${day}`, () => heroLifts(d), WEEK4A);
+    await d.page.reload(); await eq(`title on ${day}, reopened`, d.title, HERO);
+    seen.push(day);
+  }
+  return `${WEEK4A.map(s => s.match(/\d+ lb/)[0]).join(' / ')} on ${seen.join(', ')}`;
+});
+
+check('23 All 169 weights on the plan and on 42 Workout Details', async t => {
+  same('my rounding against the spreadsheet', withMaxes(MAXES), TARGETS);
+  const d = await t.device(); await d.open();
+  await d.openPlan(); await d.week(4);
+  const lbs = async day => rowsIn(await d.region(`Week 4 Day ${day}`).innerText()).flatMap(r => r[1].match(/(\d+) lb/)?.[1] ?? []).join('/');
+  same('Week 4 Day B and C', [await lbs('B'), await lbs('C')], ['170/170/205/185', '140/175/175/215']);
+  const n = await planMatches(d, MAXES, true);
+  same('rows counted', n, { loaded: 169, light: ACCESSORIES, pages: 42, loadedOnDetail: 169, lightOnDetail: ACCESSORIES });
+  return `${n.loaded} weights on 14 weeks, ${n.loadedOnDetail} on ${n.pages} Details with matching plates, no others; ${n.light} accessories without a weight`;
+});
+
+check('24 Accessories have no weight, warm-up is one entry without sets', async t => {
+  const d = await t.device(); await d.open();
+  const warm = 'Snatch day warm-up, ~15 min incl. ramp sets', extras = [['Chest-supported DB row (upper back)', '2×10'], ['Face pull or band pull-apart (posture)', '2×15'], ['Pallof press (core)', '2×10/side']];
+  const audit = async (where, rows, boxes) => {
+    const text = await d.main.innerText();
+    same(`${where} rows`, rowsIn(text).map(r => r[0]), [...WEEK4A.map(s => s.split(/ \d+×/)[0]), ...rows.map(r => r[0])]);
+    same(`${where} accessories`, rowsIn(text).slice(4), rows);
+    same(`${where} warm-up lines`, textLines(text).filter(l => /warm-up/i.test(l) && !l.startsWith('~')), [warm]); // the session brief also mentions it
+    const names = await d.main.getByRole('checkbox').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
+    ok(names.length === boxes && !names.some(n => /warm/i.test(n)), `${where}: ${names.length} set checkboxes, expected ${boxes}: ${names}`);
+  };
+  await audit('hero', [], 15);
+  await d.button('Show accessory work (3)').tap(); await audit('hero with accessories', extras, SETS);
+  await d.set('Pallof press (core)', 2).tap(); await eq('accessory set', d.done, `1 of ${SETS} done`);
+  await d.button('Hide accessory work (3)').tap(); await audit('hero again', [], 15);
+  await d.hero.getByRole('link', { name: HERO }).tap(); await eq('Detail', d.h1, HERO); await audit('Detail', extras, SETS);
+  await d.openPlan(); await d.week(4); ok(!await d.main.getByRole('checkbox').count(), 'the plan has set checkboxes');
+  same('plan accessories', rowsIn(await d.region(HERO).innerText()).slice(4), extras);
+  return `${extras.map(e => e.join(' ')).join(', ')}; "${warm}"`;
+});
+
+check('25 Weeks 1 to 3 are completed, week 4 is current', async t => {
+  const d = await t.device(); await d.open(); await d.openPlan();
+  await eq('opens on the current week', d.h1, 'Week 4');
+  const links = d.page.getByRole('navigation', { name: 'Plan weeks' }).getByRole('link');
+  const picker = () => links.evaluateAll(as => as.map(a => {
+    const tick = a.querySelector('svg'), b = tick?.getBoundingClientRect();
+    return `${a.getAttribute('aria-label').replace(/^Week (\d+), .*, /, '$1 ')}${tick?.checkVisibility() && b.width >= 10 && getComputedStyle(tick).stroke !== 'none' ? ' tick' : ''}`;
+  }));
+  await eq('picker', picker, ['1 completed tick', '2 completed tick', '3 completed tick', '4 current', ...Array.from({ length: 10 }, (_, i) => `${i + 5} to do`)]);
+  for (let n = 1; n <= 14; n++) {
+    await d.week(n); await eq(`week ${n}`, async () => (await d.main.innerText()).match(/\d of 3 done/)?.[0], n < 4 ? '3 of 3 done' : '0 of 3 done');
+    const text = await d.main.innerText(); same(`week ${n} sessions marked completed`, (text.match(/Completed (Nov|Dec) \d+/g) || []).length, n < 4 ? 3 : 0);
+  }
+  await d.week(3); return `picker ${(await picker()).slice(0, 5).join(', ')}; week 3 ${(await d.main.innerText()).match(/Completed \w+ \d+/g).join(', ')}`;
+});
+
+const saveMaxes = async (d, values) => {
+  await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
+  const form = d.page.getByRole('form', { name: 'Maxes' });
+  for (const [label, v] of Object.entries(values)) await form.getByLabel(label).fill(String(v));
+  await d.button('Save maxes').tap();
+};
+
+check('26 A new max moves every weight of that lift and nothing else', async t => {
+  const d = await t.device(); await d.open();
+  const editorShows = async () => {
+    await d.button('Edit').tap(); const boxes = d.sheet.getByRole('group', { name: /^Lift \d+$/ });
+    const seen = (await boxes.evaluateAll(bs => bs.map(b => b.querySelector('output').innerText.trim()))).filter(Boolean).map(s => s.match(/\d+ lb$/)?.[0]);
+    await d.button('Cancel', d.sheet).tap(); await d.sheet.waitFor({ state: 'hidden' }); return seen.join('/');
+  };
+  const heroShows = async () => (await heroLifts(d)).map(s => s?.match(/\d+ lb/)?.[0]).join('/');
+  const all = async want => { await d.tab('Today'); await eq('hero', heroShows, want); same('editor', await editorShows(), want); };
+  await all('135 lb/125 lb/160 lb/220 lb');
+  await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
+  ok(/percentages are of your full max/i.test(await d.main.innerText()), 'Settings does not say that percentages are of the full max');
+
+  const up = { ...MAXES, snatch: 195 }, moved = withMaxes(up).filter((r, i) => r[6] !== TARGETS[i][6]).length;
+  await saveMaxes(d, { Snatch: 195 });
+  await all('140 lb/135 lb/170 lb/220 lb'); await planMatches(d, up, true);
+  await d.page.reload(); await all('140 lb/135 lb/170 lb/220 lb'); await planMatches(d, up);
+
+  await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
+  await d.button(/^Reset to 185/).tap(); await all('135 lb/125 lb/160 lb/220 lb'); await planMatches(d);
+
+  const other = { snatch: 180, cj: 242, back: 315, front: 261 }; // every field drives its own lift
+  await saveMaxes(d, { Snatch: 180, 'Clean & Jerk': 242, 'Back Squat': 315, 'Front Squat': 261 }); await planMatches(d, other);
+  return `Snatch 195 moved ${moved} of ${TARGETS.filter(r => liftOf(r[2]) === 'snatch').length} snatch rows and no other; kept after reload; reset gives 135`;
+});
+
+check('27 Blank and absurd maxes are refused and change nothing', async t => {
+  const d = await t.device(); await d.open(); const refused = [];
+  await saveMaxes(d, { Snatch: 190 }); await d.ctx.clock.fastForward(10_000);
+  const before = JSON.stringify(await d.stored());
+  for (const [label, v] of [['Snatch', ''], ['Snatch', '0'], ['Clean & Jerk', '-230'], ['Back Squat', '44'], ['Front Squat', '1501'], ['Snatch', '999999'], ['Snatch', '1e9']]) {
+    await d.page.reload(); await saveMaxes(d, { [label]: v });
+    await d.page.getByRole('status').filter({ hasText: /from 45 to 1500/ }).waitFor();
+    same(`${label} "${v}"`, JSON.stringify(await d.stored()), before); refused.push(v || 'blank');
+    await d.tab('Today'); await eq('hero', () => d.lift('Snatch from floor'), 'Snatch from floor 5×2 @ 73% · 140 lb RPE 7'); // 138.7
+  }
+  return `refused ${refused.join(', ')}; kept 190`;
+});
+
+const finish3 = async (d, sessions) => { for (const s of sessions) { await eq('hero', d.title, s); await d.status('Completed'); } };
+
+check('28 Completing a session moves the hero to the next one', async t => {
+  const d = await t.device(); await d.open();
+  const doneRow = d.main.getByRole('link', { name: `${HERO} done` }), weekDone = async n => { await d.openPlan(); await d.week(n); const s = (await d.main.innerText()).match(/\d of 3 done/)[0]; await d.tab('Today'); return s; };
+  await d.set('Snatch from floor', 1).tap(); await d.status('Completed');
+  await eq('hero', d.title, 'Week 4 Day B'); await doneRow.waitFor(); await d.page.reload(); await eq('hero after reload', d.title, 'Week 4 Day B'); await doneRow.waitFor();
+  same('week 4', await weekDone(4), '1 of 3 done');
+
+  await d.status('Completed'); await eq('hero', d.title, 'Week 4 Day C');
+  await d.button('Undo').tap(); await eq('hero after Undo', d.title, 'Week 4 Day B');
+  ok(!await d.main.getByRole('link', { name: 'Week 4 Day B done' }).count(), 'Undo left the done row');
+  await d.page.reload(); await eq('hero after Undo and reload', d.title, 'Week 4 Day B'); same('week 4 after Undo', await weekDone(4), '1 of 3 done');
+
+  await finish3(d, ['Week 4 Day B', 'Week 4 Day C']); await eq('after all three', d.title, 'Week 5 Day A');
+  same('week 4 finished', await weekDone(4), '3 of 3 done'); await d.page.reload(); await eq('reopened', d.title, 'Week 5 Day A');
+  await d.openPlan(); await eq('plan opens on', d.h1, 'Week 5');
+  ok(/completed$/.test(await d.page.getByRole('link', { name: /^Week 4,/ }).getAttribute('aria-label')), 'week 4 is not marked completed');
+  return 'A > B, reload, Undo B, B > C > Week 5 Day A, week 4 marked completed';
+});
+
+check('29 Skipping Day C and picking any session', async t => {
+  const d = await t.device(); await d.open(); await finish3(d, ['Week 4 Day A', 'Week 4 Day B']); await eq('hero', d.title, 'Week 4 Day C');
+  await d.pick(5, 'A'); await d.page.reload(); await eq('pick after reload', d.title, 'Week 5 Day A');
+  await d.status('Completed'); await eq('after Week 5 Day A', d.title, 'Week 5 Day B');
+  await d.page.reload(); await eq('reopened', d.title, 'Week 5 Day B');
+
+  const e = await t.device(); await e.open(); await e.pick(9, 'B');
+  await eq('its weights', () => e.lift('Clean from floor (squat or power clean)'), 'Clean from floor (squat or power clean) 5×1 @ 87% · 200 lb RPE 8');
+  await e.ctx.clock.fastForward('24:00:00'); await eq('next day, left open', e.title, 'Week 9 Day B');
+  await e.page.reload(); await eq('next day, reopened', e.title, 'Week 9 Day B');
+  ok(/December 24/.test(await e.main.innerText()), 'the day did not change');
+  await e.pick(4, 'C'); await e.page.reload(); await eq('second pick', e.title, 'Week 4 Day C');
+  return 'Week 5 Day A picked past Day C > Week 5 Day B; Week 9 Day B still picked on Dec 24';
+});
+
+/* ---------- version 1 of the app, which seeded made-up samples ---------- */
+const V1_HERO = 'Snatch + Clean & Jerk — Meso 2 Wk 3';
+if (OLD) check('0 Record scripts/v1-state.json from the version 1 app', async t => {
+  t.server.root = OLD;
+  const at = s => new Date(`${s}-08:00`).getTime();
+  const d = await t.device({ time: at('2026-12-21T18:00:00') }); await d.open(); await eq('version 1', d.title, V1_HERO);
+  for (const n of [1, 2, 3]) await d.set('Snatch', n).tap();
+  await d.quick('Meal', 'Rice & eggs', 610); await d.quick('Burn', 'Bike', 260, 30);
+  await d.hero.getByRole('link', { name: V1_HERO }).tap();
+  for (const [k, v] of [['Green zone minutes', 30], ['Yellow zone minutes', 25], ['MEPs', 190], ['Avg HR', 129], ['Session notes', 'Bar path good, "third" pull late']]) await d.main.getByLabel(k).fill(String(v));
+  const openOld = async name => { await d.tab('Workouts'); await d.main.getByRole('link', { name }).tap(); };
+  await openOld('Snatch + Clean & Jerk — Meso 2 Wk 2'); await d.main.getByLabel('Session notes').fill('Own words on an old sample');
+  await openOld('Squat + Press — Meso 2 Wk 4 Deload'); await d.button('Edit').tap(); await d.fillLift(1, { Sets: 4, Load: 71 }); await d.save();
+  const create = async (title, date, lifts) => {
+    await d.tab('Workouts'); await d.button('+ New Workout').tap(); await d.sheet.getByLabel('Title').fill(title); await d.sheet.getByLabel('Date').fill(date);
+    for (const [i, l] of lifts.entries()) { if (i) await d.button('+ Add lift', d.sheet).tap(); await d.fillLift(i + 1, l); }
+    await d.save();
+  };
+  await create('Saturday Pulls', '2026-12-26', [{ name: 'Clean Pull', Sets: 3, Reps: '2', Load: 100 }, { name: 'Good Morning', Sets: 3, Reps: '8', Load: 40, unit: 'kg' }, { name: 'Plank', Sets: 2, Reps: '40s', Load: '' }]);
+  await create('Friday Technique', '2026-12-18', [{ name: 'Power Snatch', Sets: 4, Reps: '2', Load: 70, zone: 'Blue' }]);
+  await d.tab('Log'); await d.button('Training note').tap(); await d.main.getByRole('textbox', { name: 'Training note' }).fill('Hips quick today'); await d.button('Save note').tap();
+  await d.open('#/settings'); for (const [k, v] of [['Calories in', 2450], ['Calories out', 2950], ['Active min', 75]]) await d.main.getByLabel(k).fill(String(v));
+  const live = await t.device({ time: at('2026-12-23T09:30:00') }); await live.open(); await live.set('Snatch', 1).tap(); await live.status('Live');
+  const out = { used: await d.stored(), live: await live.stored() };
+  ok(out.used.v === 1 && out.used.workouts.length === 13 && out.live.workouts.some(w => w.status === 'live'), 'that is not the version 1 app');
+  await writeFile(V1_FILE, `{\n${Object.entries(out).map(([k, s]) => `"${k}": {"v": 1, "todayId": ${JSON.stringify(s.todayId)}, "goals": ${JSON.stringify(s.goals)},\n "workouts": [\n  ${s.workouts.map(w => JSON.stringify(w)).join(',\n  ')}],\n "entries": [${s.entries.map(e => JSON.stringify(e)).join(',\n  ')}]}`).join(',\n')}\n}\n`);
+  return `${out.used.workouts.length} workouts, ${out.used.entries.length} entries, and a live session`;
+});
+
+const KEPT = ['Friday Technique', 'Saturday Pulls', 'Snatch + Clean & Jerk — Meso 2 Wk 2', V1_HERO, 'Squat + Press — Meso 2 Wk 4 Deload'];
+const migrated = async (d, old) => {
+  const now = await d.stored(), titles = s => s.workouts.map(w => w.title).sort();
+  same('workouts kept', titles(now), KEPT);
+  const pickKeys = (from, like) => Object.fromEntries(Object.keys(like).map(k => [k, from[k]]));
+  for (const was of old.workouts.filter(w => KEPT.includes(w.title))) {
+    const is = now.workouts.find(w => w.id === was.id), { lifts, ...rest } = was;
+    same(`${was.title}`, pickKeys(is, rest), rest);
+    const plain = ({ unit, ...l }) => l; // a percentage now names the max it is taken from
+    same(`${was.title} lifts`, is.lifts.map((l, i) => pickKeys(l, plain(lifts[i] ?? {}))), lifts.map(plain));
+  }
+  same('log entries', now.entries, old.entries); same('goals', now.goals, old.goals);
+  await d.tab('Today'); await eq('hero', d.title, HERO); await eq('its lifts', () => heroLifts(d), WEEK4A);
+  const open = async title => { await d.tab('Workouts'); await d.main.getByRole('link', { name: title }).tap(); await eq('opened', d.h1, title); };
+  await open('Saturday Pulls'); same('custom weights', rowsIn(await d.main.innerText()), [['Clean Pull', '3×2 @ 100% · 230 lb'], ['Good Morning', '3×8 · 40 kg'], ['Plank', '2×40s']]);
+  await open('Friday Technique'); same('custom weights', rowsIn(await d.main.innerText()), [['Power Snatch', '4×2 @ 70% · 130 lb']]);
+  await open('Squat + Press — Meso 2 Wk 4 Deload'); same('edited sample', rowsIn(await d.main.innerText())[0], ['Back Squat', '4×3 @ 71% · 215 lb']);
+  await open(V1_HERO); await eq('ticks', d.done, '3 of 12 done');
+  for (const [k, v] of [['Green zone minutes', '30'], ['Yellow zone minutes', '25'], ['MEPs', '190'], ['Avg HR', '129'], ['Session notes', 'Bar path good, "third" pull late']]) await eq(k, () => d.main.getByLabel(k).inputValue(), v);
+  await d.tab('Log'); for (const e of old.entries) await d.button(`Delete ${e.text}`).waitFor();
+  await d.open('#/settings'); await eq('goals', async () => [await d.main.getByLabel('Calories in').inputValue(), await d.main.getByLabel('Calories out').inputValue(), await d.main.getByLabel('Active min').inputValue()], ['2450', '2950', '75']);
+  return now;
+};
+
+check('30 Opening on a version 1 phone keeps what was logged and drops the samples', async t => {
+  const { used, live } = JSON.parse(await readFile(V1_FILE, 'utf8'));
+  same('fixture', [used.v, used.workouts.length, used.entries.map(e => e.type)], [1, 13, ['meal', 'burn', 'note']]);
+  const d = await t.device({ state: used }); await d.open();
+  const now = await migrated(d, used), raw = () => d.page.evaluate(k => localStorage.getItem(k), KEY), once = await raw();
+  for (let i = 0; i < 2; i++) { await d.page.reload(); await d.tab('Today'); await eq('hero', d.title, HERO); ok(await raw() === once, 'opening it again changed the data'); }
+
+  const b = await t.device(); await b.open('#/settings');
+  await b.importFile('old-backup.json', JSON.stringify({ app: 'barbell-tracker', exportedAt: '2026-12-21T18:30:00.000Z', ...used }, null, 2));
+  await b.page.getByRole('status').filter({ hasText: 'Backup imported' }).waitFor(); same('imported file', await migrated(b, used), now);
+
+  const l = await t.device({ state: live }); await l.ctx.clock.pauseAt(WED_10AM + 1000); await l.open();
+  const since = live.workouts.find(w => w.status === 'live').startedAt, reads = later => { const n = Math.floor((WED_10AM + 1000 + later - since) / 1000); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+  const shown = reads(0); ok(/^(29|30):/.test(shown), `the fixture went live at the wrong time: ${shown}`);
+  await eq('live session stays the hero', l.title, V1_HERO); await eq('timer', l.timer, shown); await l.ctx.clock.runFor(5000); await eq('timer runs', l.timer, reads(5000));
+  await eq('its tick', l.done, '1 of 12 done'); await l.page.reload(); await l.ctx.clock.runFor(4000); await eq('after reload', l.timer, reads(9000));
+  await l.status('Completed'); await eq('then the plan', l.title, HERO);
+  return `8 untouched samples gone, kept ${KEPT.length} workouts and ${used.entries.length} entries; same from a backup file; live timer went on at ${shown}`;
+});
+
+check('31 A version 2 backup carries maxes and progress', async t => {
+  const a = await t.device({ init: () => { Object.defineProperty(navigator, 'canShare', { value: undefined }); } }); await a.open();
+  await saveMaxes(a, { Snatch: 195, 'Front Squat': 270 }); await a.tab('Today'); await finish3(a, ['Week 4 Day A', 'Week 4 Day B']); await a.pick(6, 'C'); await a.set('Power snatch from floor', 2).tap();
+  await a.open('#/settings'); const [file] = await Promise.all([a.page.waitForEvent('download'), a.button(/^Export/).tap()]);
+  const b = await t.device(); await b.open('#/settings'); await b.importFile('backup.json', await readFile(await file.path(), 'utf8'));
+  await eq('state', b.stored, await a.stored()); await b.page.reload(); await b.tab('Today'); await eq('hero', b.title, 'Week 6 Day C');
+  ok(await b.set('Power snatch from floor', 2).isChecked(), 'the ticked set is lost');
+  await planMatches(b, { ...MAXES, snatch: 195, front: 270 });
+  await b.week(4); await eq('week 4', async () => (await b.main.innerText()).match(/\d of 3 done/)[0], '2 of 3 done');
+  return 'maxes 195 and 270, two sessions done, Week 6 Day C picked and one set ticked, all there';
+});
+
+check('32 Editing a plan session shows its weight, keeps cues and ticks, and can be reset', async t => {
+  const d = await t.device(); await d.open(); const first = 'Snatch from floor', cue = 'Quality over load: stop the set if bar swings away or you miss twice.';
+  await d.set(first, 1).tap(); await d.set(first, 4).tap(); await d.set('Back squat', 2).tap();
+  const ticks = async () => { const on = []; for (const [n, k] of [[first, 5], ['Back squat', 4]]) for (let i = 1; i <= k; i++) if (await d.set(n, i).isChecked()) on.push(`${n} ${i}`); return on; };
+  const want = [`${first} 1`, `${first} 4`, 'Back squat 2'];
+  await d.button('Edit', d.hero).tap();
+  const box = d.sheet.getByRole('group', { name: 'Lift 1', exact: true }), shown = () => box.getByRole('status').innerText();
+  await eq('editor', shown, 'Working weight 135 lb');
+  await box.getByLabel('Load').fill(''); await eq('no percentage', () => box.getByText(/Working weight/).filter({ visible: true }).count(), 0);
+  await box.getByLabel('Load').press('8'); await eq('typed 8', shown, 'Working weight 15 lb'); await box.getByLabel('Load').press('1'); await eq('typed 81', shown, 'Working weight 150 lb');
+  await d.save();
+  const edited = `${first} 5×2 @ 81% · 150 lb RPE 7`;
+  await eq('hero', () => d.lift(first), edited); same('ticks', await ticks(), want); await d.page.reload(); await eq('after reload', () => d.lift(first), edited); same('ticks after reload', await ticks(), want);
+  await eq('other lifts', async () => (await heroLifts(d)).slice(1), WEEK4A.slice(1));
+  await d.hero.getByRole('link', { name: HERO }).tap(); await d.main.getByText(cue, { exact: true }).waitFor();
+  await d.button('Reset to the plan').tap(); await eq('reset', () => d.lift(first), WEEK4A[0]); await eq('reset sets', d.done, `0 of ${SETS} done`);
+  await d.page.reload(); await eq('reset after reload', () => heroLifts(d), WEEK4A); await d.main.getByText(cue, { exact: true }).waitFor();
+  return '135 lb, typing 8 then 1 gives 15 then 150 lb; 3 ticks and the cue kept; reset gives 135 lb';
+});
+
+check('35 A live session always holds Today', async t => {
+  const d = await t.device(); await d.open();
+  await d.status('Completed'); await d.openPlan(); await d.week(5);
+  await d.main.getByRole('region', { name: 'Week 5 Day B' }).getByRole('button', { name: "Set as today's workout" }).tap();
+  await eq('picked', d.title, 'Week 5 Day B');
+  await d.main.getByRole('link', { name: `${HERO} done` }).tap(); await d.status('Live');
+  await d.tab('Today'); await eq('live again', d.title, HERO);
+  await d.open('#/workout/plan-w4-b'); await d.status('Completed'); await d.button('Undo').tap();
+  await d.tab('Today'); await eq('after completing and undoing another', d.title, HERO);
+  return `${HERO} stayed on Today while live`;
+});
+
+check('36 The plan can be finished with a session skipped', async t => {
+  const d = await t.device(); await d.open();
+  for (const day of ['a', 'b', 'c']) { await d.open(`#/workout/plan-w14-${day}`); await d.status('Completed'); }
+  await d.tab('Today'); await d.main.getByRole('heading', { name: 'No workout today' }).waitFor();
+  await d.openPlan(); await eq('plan opens on', () => d.main.getByRole('heading', { level: 1 }).innerText(), 'Week 14');
+  return 'Week 14 done, no jump back to Week 4';
+});
+
+check('37 Full or blocked storage never loses what is stored', async t => {
+  const v1 = JSON.stringify(JSON.parse(await readFile(V1_FILE, 'utf8')).used);
+  const init = ([key, raw]) => {
+    if (raw) localStorage.setItem(key, raw);
+    Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  };
+  const d = await t.device({ init, initArg: [KEY, v1] }); await d.open();
+  await d.page.getByRole('status').filter({ hasText: 'Not saved' }).waitFor();
+  await eq('stored data', () => d.page.evaluate(k => localStorage.getItem(k), KEY), v1);
+  await d.tab('Log'); await d.main.getByRole('button', { name: /^Delete / }).first().waitFor();
+  const fresh = await t.device({ init, initArg: [KEY, null] }); await fresh.open(); await eq('fresh phone', fresh.title, HERO);
+  return 'old data untouched and shown, warning visible, fresh phone still opens';
+});
+
+check('33 Nothing personal in docs/ and scripts/', async () => {
+  const words = [['body', 'weight'], ['wai', 'st'], ['fat', ' loss'], ['review', ':'], ['\\bT', 'y\\b']].map(w => new RegExp(w.join(''), w[0].startsWith('\\b') ? '' : 'i')); // split, or this line would match itself
+  const files = async dir => (await Promise.all((await readdir(dir, { withFileTypes: true })).map(e => (e.isDirectory() ? files(path.join(dir, e.name)) : path.join(dir, e.name))))).flat();
+  const all = [...await files(APP), ...await files(path.join(ROOT, 'scripts'))], hits = [];
+  for (const f of all) (await readFile(f, 'latin1')).split('\n').forEach((line, i) => { for (const w of words) if (w.test(line)) hits.push(`${path.relative(ROOT, f)}:${i + 1} ${line.match(w)[0]}`); });
+  ok(all.length > 8 && !hits.length, hits.join(', ') || 'found no files');
+  return `${all.length} files`;
+});
+
+if (OLD) check('34 A phone with the version 1 app and its service worker gets the new one', async t => {
+  const worker = d => d.page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return { controller: navigator.serviceWorker.controller?.state, waiting: !!(r.waiting || r.installing), caches: await caches.keys() }; });
+  const seen = []; let last;
+  for (const slow of [{ 'index.html': 4000 }, { 'app.js': 4000 }, {}]) { // over 2.5 s, the old worker answers with its old copy of that file
+    t.server.root = OLD; t.server.slow = {};
+    const d = await t.device({ time: new Date('2026-12-21T18:00:00-08:00').getTime() }); await d.open(); await eq('old app', d.title, V1_HERO);
+    await eq('old worker', () => worker(d), { controller: 'activated', waiting: false, caches: ['barbell-cache-v1'] });
+    await d.set('Snatch', 1).tap(); await d.page.reload(); await eq('old app from its worker', d.done, '1 of 12 done');
+    t.server.root = APP; t.server.slow = slow;
+    await d.page.reload(); await d.main.getByRole('heading').first().waitFor();
+    seen.push(`${Object.keys(slow)[0] || 'normal'}: first ${await d.title()}`);
+    if (!slow['app.js']) await eq('new app at once', d.title, HERO);
+    ok(!d.problems.length, d.problems.join(' | '));
+    await eq('new worker', () => worker(d), { controller: 'activated', waiting: false, caches: ['barbell-cache-v2'] }, 15_000);
+    t.server.slow = {}; await d.page.reload(); await eq('new app', d.title, HERO); await eq('its lifts', () => heroLifts(d), WEEK4A);
+    await d.tab('Workouts'); await d.main.getByRole('link', { name: V1_HERO }).waitFor(); ok(!d.problems.length, d.problems.join(' | '));
+    last = d;
+  }
+  await t.server.stop();
+  await last.page.reload(); await last.tab('Today'); await eq('offline', last.title, HERO); await eq('offline lifts', () => heroLifts(last), WEEK4A);
+  await last.openPlan(); await last.week(14); await eq('offline test week', async () => rowsIn(await last.region('Week 14 Day B').innerText()).length, 6);
+  const other = last.problems.filter(p => !/^request failed|^console: (Failed to load resource|.*(Could not connect|network))/i.test(p)); ok(!other.length, other.join(' | '));
+  last.problems.length = 0;
+  return `${seen.join('; ')}; then offline`;
+});
+
 if (OUT) check('21 Screenshots', async t => {
-  const shot = (d, name, opts) => d.page.screenshot({ path: path.join(OUT, name), animations: 'disabled', ...opts });
+  const files = [], shot = async (d, name) => { files.push(name); await d.page.screenshot({ path: path.join(OUT, name), animations: 'disabled' }); };
   const settle = async d => { await d.ctx.clock.fastForward(7000); await d.page.getByRole('status').filter({ visible: true }).waitFor({ state: 'hidden' }); };
+  const full = async (d, name) => { // a screen as tall as the page, so the fixed tab bar covers nothing
+    await d.page.setViewportSize({ width: 390, height: await d.page.evaluate(() => document.documentElement.scrollHeight) }); await shot(d, name); await d.page.setViewportSize({ width: 390, height: 844 });
+  };
+  const top = d => d.page.evaluate(() => window.scrollTo(0, 0));
   for (const colorScheme of ['light', 'dark']) {
     const d = await t.device({ colorScheme }); await d.open();
     await d.quick('Meal', 'Chicken & rice bowl', 650); await d.quick('Meal', 'Eggs & oats', 480); await d.quick('Burn', 'Walk', 130, 30);
-    for (const n of [1, 2, 3, 4, 5]) await d.set('Snatch', n).tap(); await d.set('Clean & Jerk', 1).tap();
-    await d.status('Live'); await d.ctx.clock.fastForward('42:10'); await settle(d);
-    await d.page.evaluate(() => window.scrollTo(0, 0)); await shot(d, `today-${colorScheme}.png`);
+    for (const n of [1, 2]) await d.set('Snatch from floor', n).tap();
+    await settle(d); await top(d); await shot(d, `today-${colorScheme}.png`);
     if (colorScheme === 'dark') continue;
-    await shot(d, 'today-light-full.png', { fullPage: true });
+    await full(d, 'today-light-full.png');
+    await d.openPlan(); await d.week(4); await full(d, 'plan-week-4.png');
     await d.tab('Workouts'); await d.button('+ New Workout').waitFor(); await shot(d, 'workouts.png');
-    await d.tab('Log'); await d.button('Training note').tap(); await d.button('Jerk lockout solid').tap(); await d.button('Meal', d.main).tap(); await settle(d);
-    await d.page.evaluate(() => window.scrollTo(0, 0)); await shot(d, 'log.png');
-    await d.tab('Today'); await d.hero.getByRole('link', { name: HERO }).tap();
+    await d.tab('Log'); await d.button('Training note').tap(); await d.button('Jerk lockout solid').tap(); await d.button('Meal', d.main).tap(); await settle(d); await top(d); await shot(d, 'log.png');
+    await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap(); await d.button('Save maxes').waitFor(); await shot(d, 'maxes.png');
+    await d.tab('Today'); await d.hero.getByRole('link', { name: HERO }).tap(); await eq('Detail', d.h1, HERO); await shot(d, 'workout-detail.png');
     for (const [z, m] of [['Gray', 10], ['Blue', 20], ['Green', 30], ['Yellow', 25], ['Red', 5]]) await d.main.getByLabel(`${z} zone minutes`).fill(String(m));
     for (const [k, v] of [['MEPs', '260'], ['Avg HR', '131'], ['Peak HR', '176'], ['Session notes', 'Snatch bar path good. Jerk lockout solid.']]) await d.main.getByLabel(k).fill(v);
     await d.main.getByLabel('Session notes').blur();
-    await d.main.getByLabel('MEPs').evaluate(e => e.closest('section').scrollIntoView({ block: 'start' })); await shot(d, 'workout-detail.png');
+    await d.main.getByLabel('MEPs').evaluate(e => e.closest('section').scrollIntoView({ block: 'start' })); await shot(d, 'workout-effort.png');
   }
-  return 'saved 6 files to verification/';
+  return `saved ${files.length} files to verification/`;
 });
 
 /* ---------- run ---------- */
@@ -638,15 +1036,15 @@ const finish = async code => {
   await Promise.race([browser.close(), sleep(5000)]);
   process.exit(code);
 };
-setTimeout(() => { say('FAIL  watchdog: the run took over 8 minutes'); finish(2); }, 480_000).unref();
+setTimeout(() => { say('FAIL  watchdog: the run took over 15 minutes'); finish(2); }, 900_000).unref();
 if (OUT) await mkdir(OUT, { recursive: true });
 
 const digest = createHash('sha256');
-for (const f of ['index.html', 'app.js', 'styles.css', 'sw.js', 'manifest.json']) digest.update(await readFile(path.join(APP, f)));
+for (const f of ['index.html', 'app.js', 'plan.js', 'styles.css', 'sw.js', 'manifest.json']) digest.update(await readFile(path.join(APP, f)));
 say(`Barbell verify, WebKit ${browser.version()}, ${new Date().toISOString()}, app sha256 ${digest.digest('hex').slice(0, 12)}${OUT ? '' : `, serving ${APP}`}`);
 
 const tally = { PASS: 0, FAIL: 0, SKIP: 0 };
-for (const { name, fn } of checks) {
+for (const { name, fn } of checks.filter(c => ONLY.test(c.name))) {
   const server = await serve(), devices = [];
   const t = { server, device: async o => { const d = await device(browser, server, o); devices.push(d); return d; } };
   let verdict = 'PASS', seen;
