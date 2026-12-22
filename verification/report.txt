@@ -1,0 +1,26 @@
+Barbell verify, WebKit 27.2, 2026-12-22T01:59:27.848Z, app sha256 396033413895
+PASS  1 Today hero shows the planned session: Snatch + Clean & Jerk — Meso 2 Wk 3; Snatch 5×2 @ 82% Yellow; Clean & Jerk 4×1+1 @ 85% Red; Front Squat 3×3 @ 80% Green
+PASS  2 Sets tick, move the bar, survive reload, untick: 0 > 1 > 2 of 12, reload 2 of 12, untick 0 of 12, bar redraws each time
+PASS  3 Live timer counts from its start through a restart, Completed stops it: real clock 00:01 after 2.6 s; reopened at 1:02:05; stopped at 1:02:15
+PASS  4 Edit today's workout and add a new one: Snatch 6×2 @ 84% Yellow; Snatch Pull 4×3 @ 95% Red; 1 of 17 done; new "Evening Pulls" saved, hero is now "Evening Pulls"
+PASS  5 Workout Detail saves effort, HR, notes and draws the zone bar: all 9 fields kept; bar Gray 11.1% Blue 22.2% Green 33.3% Yellow 27.8% Red 5.6% for 10/20/30/25/5 min
+PASS  6 + Meal and + Burn do exact arithmetic on Home: {"in":915,"out":1550,"net":-635,"min":80}
+PASS  7 Fast log: preset, typed, text calories, notes, delete, undo: preset 220 + 505 + 410 + 380 = 1515 on Home; 2 notes; delete, undo, delete, reload = 1105
+PASS  8a Voice missing: note shown, typing works: "Voice entry isn't available in this browser. Type below, or use the mic key on your keyboard."; typed 200 logged
+PASS  8b Voice "chicken bowl 650" fills the fields and logs: fields "chicken bowl" / 650, Home 650
+PASS  8c Voice denied: note shown, no crash, typing works: "Microphone or dictation is off for this app. Type below, or use the mic key on your keyboard."; typed 200 logged
+PASS  9 Workouts tab: lists, weekly totals, new, set as today: 6 recent, 4 upcoming; week {"sessions":"2/4","sets":16,"minutes":108,"meps":245}; hero became "Back Squat + Jerk — Meso 2 Wk 3"
+PASS  10a Export then import into a fresh phone round-trips: share sheet 14889 bytes, download 14889 bytes; identical state, Home 420/130/290/30
+PASS  10b Invalid backups are refused and change nothing: refused not JSON, empty, other JSON, array, null, wrong types, truncated
+PASS  10c Hostile backup renders as plain text: imported, shown literally on Today, editor, Detail, Workouts, Log, entry sheet, toast, Settings; 0 injected elements
+PASS  11 Installable on iPhone: manifest, icons, meta, relative paths: touch icon 180x180; manifest icons 192x192, 512x512, 512x512; start_url ./; no absolute paths
+PASS  12 Bottom tabs navigate and mark the current one: Workouts > "Workouts", Log > "Fast log", Today > "Today"
+PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 16 views, 328 controls, shortest 44.0 px, no sideways scroll
+PASS  14 New day starts at zero and keeps yesterday: 700/200 until midnight, then 0/0; Log still shows "Wed, Dec 16 700 in, 200 out"
+PASS  15 Opens offline after one visit: server stopped, reloaded twice, sets ticked offline were kept
+PASS  17 Sheet errors are visible and block the save: Add the calories; Add calories or active minutes; Name at least one lift
+PASS  18 Logging while the mic still listens does not refill the form: logged 650 once, form stayed empty
+PASS  19 Calories in text: decimals and several figures: yogurt 12.5 calories = 13; eggs 200 cal and toast 150 cal = 350; Rice bowl 1,200 = 1200
+PASS  20 Setting another workout as today pauses the live one: first session reads 00:05 ten minutes later
+PASS  21 Screenshots: saved 6 files to verification/
+24 passed, 0 failed, 0 skipped
