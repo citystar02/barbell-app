@@ -1,5 +1,6 @@
 'use strict';
-(() => {
+const startApp = () => {
+  const PLAN = window.BARBELL_PLAN;
   /* ---------- constants ---------- */
   const KEY = 'barbell-tracker:v1';
   const ZONES = {
@@ -9,7 +10,12 @@
   const ZK = Object.keys(ZONES);
   const MEP_RATE = { gray: 1, blue: 2, green: 3, yellow: 4, red: 4 }; // MEPs per minute
   const STATUSES = ['scheduled', 'live', 'completed'];
-  const UNITS = ['%', 'kg', 'lb'];
+  /** What a load is measured in: a percentage of one of the four maxes, a bare percentage, or a weight. */
+  const MAXES = { snatch: 'Snatch', cj: 'Clean & Jerk', back: 'Back Squat', front: 'Front Squat' };
+  const MK = Object.keys(MAXES);
+  const UNITS = [...MK, '%', 'kg', 'lb'];
+  const maxFor = name => [[/front squat/i, 'front'], [/overhead squat/i, '%'], [/back squat/i, 'back'], [/snatch/i, 'snatch'], [/clean|jerk/i, 'cj']]
+    .find(([re]) => re.test(name))?.[1] ?? '%';
   const MEALS = [['Chicken & rice bowl', 650], ['Protein shake', 220], ['Greek yogurt', 150], ['Eggs & oats', 480],
     ['Turkey sandwich', 430], ['Salmon & potatoes', 590], ['Banana & peanut butter', 290]];
   const BURNS = [['Lifting session', 420, 75], ['Walk', 130, 30], ['Easy row', 210, 20], ['Bike', 260, 30], ['Resting burn, full day', 1900, 0]];
@@ -55,18 +61,21 @@
     const sets = int(l.sets, 1, 20) ?? 1;
     const done = Array.isArray(l.done) ? l.done : [];
     return {
-      name: text(l.name, 60) || 'Lift', sets, reps: text(l.reps, 12) || '1', load: num(l.load, 0, 2000),
-      unit: UNITS.includes(l.unit) ? l.unit : '%', zone: ZK.includes(l.zone) ? l.zone : 'green',
+      name: text(l.name, 80) || 'Lift', sets, reps: text(l.reps, 12) || '1', load: num(l.load, 0, 2000),
+      unit: UNITS.includes(l.unit) ? l.unit : '%', zone: ZK.includes(l.zone) ? l.zone : null,
+      rpe: num(l.rpe, 1, 10), cue: text(l.cue, 600),
       done: Array.from({ length: sets }, (_, i) => done[i] === true),
     };
   }
+  const planOf = id => PLAN.sessions.find(p => p.id === id);
   function normWorkout(w) {
     if (!w || typeof w !== 'object') return null;
     let status = STATUSES.includes(w.status) ? w.status : 'scheduled';
     const startedAt = status === 'live' ? num(w.startedAt, 0, Date.now()) : null;
     if (status === 'live' && startedAt === null) status = 'scheduled';
+    const id = text(w.id, 40) || uid();
     return {
-      id: text(w.id, 40) || uid(), title: text(w.title, 100) || 'Workout', date: validDay(w.date) ? w.date : dayKey(),
+      id, title: text(w.title, 100) || 'Workout', date: validDay(w.date) ? w.date : planOf(id) && status !== 'completed' ? null : dayKey(), // plan sessions have no date until lifted
       duration: int(w.duration, 0, 600), lifts: Array.isArray(w.lifts) ? w.lifts.slice(0, 20).map(normLift) : [],
       notes: text(w.notes, 4000), status, startedAt, accMs: num(w.accMs, 0, 1e9) ?? 0,
       zones: Object.fromEntries(ZK.map(z => [z, int(w.zones?.[z], 0, 600)])),
@@ -84,45 +93,38 @@
   function unique(list) { const seen = new Set(); return list.filter(x => x && !seen.has(x.id) && seen.add(x.id)); }
   function normalize(s) {
     if (!s || typeof s !== 'object' || !Array.isArray(s.workouts) || !Array.isArray(s.entries)) throw new Error('Not a Barbell backup');
+    let workouts = unique(s.workouts.map(normWorkout)), todayId = text(s.todayId, 40) || null;
+    if (s.v !== 2) {
+      workouts = workouts.filter(w => !untouchedSample(w));
+      for (const l of workouts.flatMap(w => w.lifts)) if (l.unit === '%') l.unit = maxFor(l.name);
+      if (!workouts.some(w => w.id === todayId && !w.sample)) todayId = null;
+    }
     return {
-      v: 1, todayId: text(s.todayId, 40) || null, workouts: unique(s.workouts.map(normWorkout)), entries: unique(s.entries.map(normEntry)),
+      v: 2, todayId, workouts, entries: unique(s.entries.map(normEntry)),
+      maxes: Object.fromEntries(MK.map(k => [k, validMax(s.maxes?.[k]) ?? PLAN.maxes[k]])),
       goals: { in: int(s.goals?.in, 1, 20000) ?? 2600, out: int(s.goals?.out, 1, 20000) ?? 2800, min: int(s.goals?.min, 1, 1440) ?? 60 },
     };
   }
 
-  function seed() {
-    const t = dayKey();
-    // [name, sets, reps, %, zone]
-    const mk = (off, title, duration, lifts, extra = {}) => ({
-      id: uid(), title, date: addDays(t, off), duration, sample: true,
-      lifts: lifts.map(([name, sets, reps, load, zone]) => ({ name, sets, reps, load, unit: '%', zone, done: Array(sets).fill(off < 0) })),
-      status: off < 0 ? 'completed' : 'scheduled', ...extra,
-    });
-    const z = (gray, blue, green, yellow, red) => ({ zones: { gray, blue, green, yellow, red }, meps: gray + blue * 2 + green * 3 + (yellow + red) * 4 });
-    const today = mk(0, 'Snatch + Clean & Jerk — Meso 2 Wk 3', 90, [
-      ['Snatch', 5, '2', 82, 'yellow'], ['Clean & Jerk', 4, '1+1', 85, 'red'], ['Front Squat', 3, '3', 80, 'green']]);
-    return normalize({
-      todayId: today.id, entries: [], workouts: [
-        mk(-14, 'Snatch + Back Squat — Meso 2 Wk 1', 80, [['Snatch', 5, '3', 72, 'green'], ['Snatch Pull', 4, '3', 90, 'yellow'], ['Back Squat', 4, '5', 74, 'yellow']],
-          { ...z(14, 22, 26, 13, 2), avgHr: 124, peakHr: 164, notes: 'First week back at volume. Kept rests honest.' }),
-        mk(-12, 'Clean & Jerk + Press — Meso 2 Wk 1', 75, [['Clean & Jerk', 5, '2+1', 74, 'yellow'], ['Clean Pull', 4, '3', 92, 'green'], ['Strict Press', 4, '6', 68, 'blue']],
-          { ...z(12, 24, 23, 11, 3), avgHr: 122, peakHr: 168 }),
-        mk(-9, 'Power Snatch + Pulls — Meso 2 Wk 2', 70, [['Power Snatch', 6, '2', 70, 'green'], ['Snatch Pull', 4, '3', 95, 'yellow'], ['Romanian Deadlift', 3, '8', 55, 'blue']],
-          { ...z(15, 21, 22, 9, 0), avgHr: 119, peakHr: 157, notes: 'Speed under the bar improving.' }),
-        mk(-7, 'Snatch + Clean & Jerk — Meso 2 Wk 2', 90, [['Snatch', 5, '2', 78, 'yellow'], ['Clean & Jerk', 5, '1+1', 80, 'yellow'], ['Front Squat', 4, '3', 77, 'green']],
-          { ...z(13, 25, 30, 16, 4), avgHr: 128, peakHr: 171, notes: 'One miss forward at 78%, fixed by staying over the bar.' }),
-        mk(-5, 'Back Squat + Push Press — Meso 2 Wk 2', 70, [['Back Squat', 5, '4', 79, 'yellow'], ['Push Press', 4, '4', 75, 'green'], ['Overhead Squat', 3, '3', 65, 'blue']],
-          { ...z(11, 18, 24, 14, 3), avgHr: 127, peakHr: 169 }),
-        mk(-2, 'Pulls + Strict Press — Meso 2 Wk 3', 65, [['Clean Pull', 5, '3', 100, 'yellow'], ['Snatch Pull', 3, '3', 98, 'green'], ['Strict Press', 5, '5', 72, 'green']],
-          { ...z(16, 20, 19, 8, 0), avgHr: 116, peakHr: 154, notes: 'Positions held at 100%.' }),
-        today,
-        mk(2, 'Back Squat + Jerk — Meso 2 Wk 3', 80, [['Back Squat', 5, '3', 84, 'yellow'], ['Split Jerk', 5, '2', 82, 'yellow'], ['Romanian Deadlift', 3, '6', 60, 'blue']]),
-        mk(4, 'Power Variations — Meso 2 Wk 3', 65, [['Power Snatch', 5, '2', 73, 'green'], ['Power Clean', 5, '2', 75, 'green'], ['Push Press', 4, '3', 78, 'yellow']]),
-        mk(7, 'Snatch + Clean & Jerk — Meso 2 Wk 4 Deload', 60, [['Snatch', 4, '2', 68, 'blue'], ['Clean & Jerk', 3, '1+1', 70, 'green'], ['Front Squat', 3, '2', 68, 'blue']]),
-        mk(9, 'Squat + Press — Meso 2 Wk 4 Deload', 50, [['Back Squat', 3, '3', 68, 'green'], ['Strict Press', 3, '5', 62, 'blue']]),
-      ],
-    });
+  const validMax = v => { const n = num(v); return n !== null && n >= 45 && n <= 1500 ? Math.round(n) : null; };
+
+  /* Version 1 shipped with made-up sample workouts. One that still looks as it was seeded is dropped; anything logged on is kept. */
+  const SEEDED = new Set([
+    'scheduled 0 0,0,0,0,0 0 0 0 none ',
+    'completed 0 14,22,26,13,2 196 124 164 all First week back at volume. Kept rests honest.',
+    'completed 0 12,24,23,11,3 185 122 168 all ',
+    'completed 0 15,21,22,9,0 159 119 157 all Speed under the bar improving.',
+    'completed 0 13,25,30,16,4 233 128 171 all One miss forward at 78%, fixed by staying over the bar.',
+    'completed 0 11,18,24,14,3 187 127 169 all ',
+    'completed 0 16,20,19,8,0 145 116 154 all Positions held at 100%.',
+  ]);
+  function untouchedSample(w) {
+    const done = w.lifts.flatMap(l => l.done), ticks = done.every(Boolean) ? 'all' : done.some(Boolean) ? 'some' : 'none';
+    return w.sample && SEEDED.has([w.status, w.accMs, ZK.map(z => w.zones[z] || 0), w.meps || 0, w.avgHr || 0, w.peakHr || 0, ticks, w.notes].join(' '));
   }
+
+  /** The plan is fixed data. State holds a copy of a session only once it changes. */
+  const planDefaults = new Map(PLAN.sessions.map(p => [p.id, normWorkout({ ...p, title: `Week ${p.week} Day ${p.day}` })]));
 
   let saveFailed = false;
   function save() {
@@ -139,22 +141,56 @@
     return null;
   }
   let S = load();
-  if (!S) { S = seed(); save(); }
+  S ??= normalize({ v: 2, workouts: [], entries: [] });
 
   /* ---------- domain ---------- */
-  const byId = id => S.workouts.find(w => w.id === id);
+  const byId = id => S.workouts.find(w => w.id === id) ?? planDefaults.get(id);
+  const saved = id => S.workouts.some(w => w.id === id);
+  /** The stored workout, copied out of the plan the first time it is changed. */
+  function own(id) {
+    if (!saved(id) && planDefaults.has(id)) S.workouts.push(structuredClone(planDefaults.get(id)));
+    return byId(id);
+  }
+  /** Logging on an open plan session dates it, so this week's totals count it. */
+  function log(id) { const w = own(id); if (planOf(id) && undone(w)) w.date = dayKey(); return w; }
+  const planSessions = () => PLAN.sessions.map(p => byId(p.id));
+  const all = () => [...S.workouts.filter(w => !planOf(w.id)), ...planSessions()];
   const elapsed = w => w.accMs + (w.status === 'live' ? Math.max(0, Date.now() - w.startedAt) : 0);
   const setCount = w => ({ done: sum(w.lifts, l => l.done.filter(Boolean).length), total: sum(w.lifts, l => l.sets) });
   const zoneMin = w => sum(ZK, z => w.zones[z]);
   const zoneMeps = w => sum(ZK, z => (w.zones[z] || 0) * MEP_RATE[z]);
   const trained = w => (elapsed(w) >= 60000 ? Math.round(elapsed(w) / 60000) : zoneMin(w) || (w.status === 'completed' ? w.duration || 0 : 0));
-  const rx = l => `${l.sets}×${l.reps}${l.load === null ? '' : ` @ ${l.load}${l.unit === '%' ? '%' : ' ' + l.unit}`}`;
+  /** Working weight in lb, rounded like the spreadsheet: MROUND(percent x full max, 5). */
+  const target = l => (l.load === null ? null : l.unit === 'lb' ? l.load : MAXES[l.unit] ? Math.round(l.load * S.maxes[l.unit] / 500 + 1e-9) * 5 : null);
+  const weight = l => (target(l) !== null ? `${target(l)} lb` : l.unit === 'kg' && l.load !== null ? `${l.load} kg` : '');
+  const percent = l => (l.load === null || l.unit === 'kg' || l.unit === 'lb' ? '' : ` @ ${l.load}%`);
+  const rx = l => `${esc(`${l.sets}×${l.reps}${percent(l)}`)}${weight(l) ? ` · <b>${weight(l)}</b>` : ''}`;
+  /** Ramp rows carry one weight per set in their cue, such as "70%x3, 80%x2". */
+  const ramp = l => (l.cue.match(/\d+%x\d+/g) || []).map(m => { const [load, reps] = m.split('%x'); return `${weight({ ...l, load: Number(load) })} ×${reps}`; }).join(', ');
+  function perSide(l) {
+    const lb = target(l);
+    if (ramp(l) || !MAXES[l.unit] || lb === null || lb < 45) return '';
+    let rest = (lb - 45) / 2;
+    const plates = [];
+    for (const p of [45, 35, 25, 10, 5, 2.5]) while (rest >= p) { plates.push(p); rest -= p; }
+    return plates.length ? `Each side ${plates.join(' + ')}` : 'Empty bar';
+  }
+  const effort = l => l.zone || (l.rpe === null ? 'gray' : l.rpe <= 5.5 ? 'blue' : l.rpe <= 7 ? 'green' : l.rpe <= 8 ? 'yellow' : 'red');
+  const effortText = l => [l.rpe !== null && `RPE ${l.rpe}`, l.zone && `${ZONES[l.zone][0]} zone, ${ZONES[l.zone][1]} max HR`].filter(Boolean).join(', ');
 
+  const undone = w => w.status !== 'completed';
+  /** The furthest week with a finished session is the current one. Dates in the plan are only suggestions. */
+  function nextPlanSession() {
+    const list = planSessions(), week = Math.max(...list.filter(w => !undone(w)).map(w => planOf(w.id).week));
+    const at = test => list.find(w => undone(w) && test(planOf(w.id).week));
+    return at(n => n === week) ?? at(n => n > week) ?? null;
+  }
+  const currentWeek = () => planOf(nextPlanSession()?.id)?.week ?? PLAN.weeks.length;
   function todayWorkout() {
-    const t = dayKey(), pinned = byId(S.todayId);
-    if (pinned && pinned.date === t) return pinned;
-    const same = S.workouts.filter(w => w.date === t);
-    return S.workouts.find(w => w.status === 'live') || same.find(w => w.status !== 'completed') || same[0] || null;
+    const t = dayKey(), picked = byId(S.todayId), open = all().filter(undone), live = open.find(w => w.status === 'live');
+    if (live) return live;
+    if (picked && undone(picked) && (planOf(picked.id) || picked.date === t)) return picked;
+    return open.find(w => w.date === t && !w.sample && !planOf(w.id)) ?? nextPlanSession();
   }
   function dayTotals(day) {
     const e = S.entries.filter(x => x.day === day);
@@ -169,16 +205,21 @@
   }
   function setStatus(w, to) {
     if (w.status === to) return;
-    const from = w.status;
+    const from = w.status, before = { status: from, date: w.date };
     if (from === 'live') stopClock(w);
     if (to === 'live') {
       pauseOthers(w);
       w.startedAt = Date.now();
-      if (from === 'scheduled') { w.date = dayKey(); S.todayId = w.id; }
     }
+    if (from === 'scheduled' && to === 'live') { w.date = dayKey(); S.todayId = w.id; }
+    if (to === 'completed') w.date ??= dayKey();
     w.status = to;
     save(); render();
-    if (to === 'completed' && from === 'live') toast('Session completed', 'Log burn', () => entrySheet('burn', { text: 'Lifting session', min: trained(w) || '' }));
+    if (to === 'completed') {
+      const next = planOf(w.id) && nextPlanSession(), msg = next ? `Done. Next: ${next.title}` : 'Session done';
+      if (from === 'live') toast(msg, 'Log burn', () => entrySheet('burn', { text: 'Lifting session', min: trained(w) || '' }));
+      else toast(msg, 'Undo', () => { Object.assign(w, before); save(); render(); });
+    }
     if (to === 'scheduled' && from === 'live') toast('Timer paused. Tap Live to resume.');
   }
   function makeToday(w) {
@@ -187,9 +228,15 @@
         lifts: w.lifts.map(l => ({ ...l, done: [] })) });
       S.workouts.push(w);
     }
-    w.date = dayKey(); S.todayId = w.id;
+    if (!planOf(w.id)) w.date = dayKey();
+    S.todayId = w.id;
     const paused = pauseOthers(w);
     save(); go('#/today'); toast(`Set as today's workout${paused ? '. Your live session is paused.' : ''}`);
+  }
+  function setMaxes(next, msg) {
+    const prev = S.maxes;
+    S.maxes = { ...next }; save(); render();
+    toast(msg, 'Undo', () => { S.maxes = prev; save(); render(); });
   }
   function addEntry(type, data) {
     const e = normEntry({ type, ...data, id: uid(), ts: Date.now(), day: dayKey() });
@@ -212,23 +259,29 @@
   const seg = (label, act, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, t]) =>
     `<button data-act="${act}" data-v="${v}" data-fk="${act}-${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
 
-  function sessionBlock(w) {
+  let showExtras = false;
+  function sessionBlock(w, full) {
     const c = setCount(w), live = w.status === 'live';
     const status = live ? `<span class="timer num" data-timer="${esc(w.id)}" role="timer" aria-label="Elapsed time">${clock(elapsed(w))}</span>`
       : `<span class="timer idle num">${w.accMs ? `${clock(w.accMs)} ${w.status === 'completed' ? 'total' : 'paused'}` : w.status === 'completed' ? 'Session done' : 'Ready to lift'}</span>`;
+    const plan = planOf(w.id), extras = plan && !full ? w.lifts.filter(l => l.load === null).length : 0;
     return `<div data-w="${esc(w.id)}">
       ${seg('Session status', 'status', [['scheduled', 'Scheduled'], ['live', (live ? '<span class="dot"></span>' : '') + 'Live'], ['completed', 'Completed']], w.status)}
       <div class="status-line">${status}<span class="count num">${c.done} of ${c.total} done</span></div>
       <div class="progress" role="progressbar" aria-label="Sets completed" aria-valuemin="0" aria-valuemax="${c.total}" aria-valuenow="${c.done}">
-        ${w.lifts.map(l => `<div class="grp z-${l.zone}" style="flex:${l.sets}">${l.done.map(d => `<i class="${d ? 'on' : ''}"></i>`).join('')}</div>`).join('')}
+        ${w.lifts.map(l => `<div class="grp z-${effort(l)}" style="flex:${l.sets}">${l.done.map(d => `<i class="${d ? 'on' : ''}"></i>`).join('')}</div>`).join('')}
       </div>
-      <div>${w.lifts.map((l, i) => `<div class="lift z-${l.zone}">
-        <div class="lift-top"><h3>${esc(l.name)}</h3><span class="rx num">${esc(rx(l))}</span></div>
-        <span class="zone">${ZONES[l.zone][0]} zone, ${ZONES[l.zone][1]} max HR</span>
+      ${plan ? `<p class="warmup">${esc(plan.warmup)}</p>` : ''}
+      <div>${w.lifts.map((l, i) => (extras && l.load === null && !showExtras ? '' : `<div class="lift z-${effort(l)}">
+        <h3>${esc(l.name)}</h3>
+        <div class="lift-top"><span class="rx num">${rx(l)}</span>${effortText(l) ? `<span class="zone">${effortText(l)}</span>` : ''}</div>
+        ${ramp(l) ? `<p class="hint num">${ramp(l)}</p>` : ''}
+        ${full && perSide(l) ? `<p class="hint num">${perSide(l)}</p>` : ''}${full && l.cue ? `<p class="hint">${esc(l.cue)}</p>` : ''}
         <div class="plates">${l.done.map((d, j) => `<button class="plate num ${popped === `${w.id}-${i}-${j}` ? 'pop' : ''}" role="checkbox" aria-checked="${d}"
           aria-label="${esc(l.name)} set ${j + 1}" data-act="set" data-i="${i}" data-j="${j}" data-fk="set-${i}-${j}">${d ? TICK : j + 1}</button>`).join('')}
           ${l.sets > 1 ? `<button class="all" data-act="all" data-i="${i}" data-fk="all-${i}" aria-label="${l.done.every(Boolean) ? 'Clear' : 'Check'} all ${esc(l.name)} sets">${l.done.every(Boolean) ? 'Clear' : 'All'}</button>` : ''}
-        </div></div>`).join('') || '<p class="muted" style="padding:14px 0">No lifts yet. Tap Edit to add some.</p>'}</div>
+        </div></div>`)).join('') || '<p class="muted" style="padding:14px 0">No lifts yet. Tap Edit to add some.</p>'}</div>
+      ${extras ? `<button class="btn wide" data-act="extras" data-fk="extras" aria-expanded="${showExtras}">${showExtras ? 'Hide' : 'Show'} accessory work (${extras})</button>` : ''}
     </div>`;
   }
 
@@ -247,13 +300,15 @@
 
   /* ---------- views ---------- */
   function viewToday() {
-    const w = todayWorkout(), t = dayKey(), d = dayTotals(t), net = d.in - d.out;
-    const next = S.workouts.filter(x => x.date > t && x.status === 'scheduled').sort((a, b) => a.date.localeCompare(b.date))[0];
+    const w = todayWorkout(), t = dayKey(), d = dayTotals(t), net = d.in - d.out, plan = w && planOf(w.id);
+    const finished = all().filter(x => x.date === t && !undone(x));
+    const next = S.workouts.filter(x => !planOf(x.id) && x.date > t && x.status === 'scheduled').sort((a, b) => a.date.localeCompare(b.date))[0];
     return `<header class="top"><div><h1>Today</h1><p class="date">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
       <a class="icon-btn" href="#/settings" aria-label="Settings and backup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></a></header>
+    ${finished.length ? `<section class="card list" aria-label="Done today">${finished.map(x => `<a class="item done-row" href="#/workout/${encodeURIComponent(x.id)}">${TICK}<span class="body title">${esc(x.title)} done</span><span class="muted">Log effort</span>${CHEV}</a>`).join('')}</section>` : ''}
     ${w ? `<section class="card" aria-label="Today's workout">
       <a class="hero-head" href="#/workout/${encodeURIComponent(w.id)}"><h2>${esc(w.title)}</h2>${CHEV}</a>
-      <p class="meta">${[w.duration && `${w.duration} min planned`, plural(w.lifts.length, 'lift'), w.date !== t && `started ${fmtDate(w.date)}`].filter(Boolean).join(', ')}</p>
+      <p class="meta">${[plan && PLAN.weeks[plan.week - 1].block, w.duration && `${w.duration} min planned`, plural(w.lifts.length, plan ? 'exercise' : 'lift'), w.date && w.date < t && w.status === 'live' && `started ${fmtDate(w.date)}`].filter(Boolean).join(', ')}</p>
       ${sessionBlock(w)}
       <div class="row" style="margin-top:6px"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
       <a class="btn" href="#/workout/${encodeURIComponent(w.id)}">Log effort</a>
@@ -268,29 +323,50 @@
     </section>`;
   }
 
+  const link = w => `#/workout/${encodeURIComponent(w.id)}`;
   function workoutItem(w) {
-    const c = setCount(w), late = w.status === 'scheduled' && w.date < dayKey();
-    const tag = { live: 'Live', completed: `${c.done}/${c.total}`, scheduled: late ? 'Missed' : '' }[w.status];
-    return `<a class="item" href="#/workout/${encodeURIComponent(w.id)}"><div class="day"><span>${fmtDate(w.date, { weekday: 'short' })}</span><b class="num">${fromKey(w.date).getDate()}</b><span>${fmtDate(w.date, { month: 'short' })}</span></div>
-      <div class="body"><div class="title">${esc(w.title)}</div><div class="sub">${esc(w.lifts.map(l => `${l.name} ${rx(l)}`).join(', '))}</div></div>
+    const c = setCount(w), late = w.status === 'scheduled' && w.date && w.date < dayKey() && !planOf(w.id);
+    const tag = { live: 'Live', completed: `${c.done}/${c.total}`, scheduled: late ? 'Missed' : w === todayWorkout() ? 'Next' : '' }[w.status];
+    const day = w.date && !(planOf(w.id) && undone(w)) ? `<span>${fmtDate(w.date, { weekday: 'short' })}</span><b class="num">${fromKey(w.date).getDate()}</b><span>${fmtDate(w.date, { month: 'short' })}</span>`
+      : `<span>Day</span><b>${planOf(w.id).day}</b>`;
+    const lifts = planOf(w.id) ? w.lifts.filter(l => l.load !== null) : w.lifts;
+    return `<a class="item" href="${link(w)}"><div class="day">${day}</div>
+      <div class="body"><div class="title">${esc(w.title)}</div>${lifts.map(l => `<div class="sub"><span>${esc(l.name.replace(/ \(.*\)/, ''))}</span><b class="num">${weight(l) || esc(`${l.sets}×${l.reps}${percent(l)}`)}</b></div>`).join('')}</div>
       ${tag ? `<span class="tag num ${w.status}">${tag}</span>` : ''}${CHEV}</a>`;
   }
   function viewWorkouts() {
-    const t = dayKey(), monday = addDays(t, -((fromKey(t).getDay() + 6) % 7)), sunday = addDays(monday, 6);
-    const week = S.workouts.filter(w => w.date >= monday && w.date <= sunday);
-    const asc = [...S.workouts].sort((a, b) => a.date.localeCompare(b.date));
+    const t = dayKey(), monday = addDays(t, -((fromKey(t).getDay() + 6) % 7)), sunday = addDays(monday, 6), current = currentWeek();
+    const week = all().filter(w => w.date >= monday && w.date <= sunday);
+    const own = S.workouts.filter(w => !planOf(w.id)).sort((a, b) => a.date.localeCompare(b.date));
+    const recent = [...own.filter(w => w.date < t), ...planSessions().filter(w => !undone(w))].sort((a, b) => b.date.localeCompare(a.date));
     const group = (title, l) => (l.length ? `<h2 class="section">${title}</h2><section class="card list">${l.map(workoutItem).join('')}</section>` : '');
     return `<header class="top"><h1>Workouts</h1></header>
     <section class="card"><p class="label" style="margin-bottom:8px">This week, ${fmtDate(monday, { month: 'short', day: 'numeric' })} to ${fmtDate(sunday, { month: 'short', day: 'numeric' })}</p>
-      <div class="totals num"><div><b>${week.filter(w => w.status === 'completed').length}/${week.length}</b><span>Sessions</span></div>
+      <div class="totals num"><div><b>${week.filter(w => !undone(w)).length}</b><span>Sessions</span></div>
       <div><b>${sum(week, w => setCount(w).done)}</b><span>Sets</span></div>
       <div><b>${n0(sum(week, trained))}</b><span>Minutes</span></div>
       <div><b>${n0(sum(week, w => w.meps))}</b><span>MEPs</span></div></div></section>
-    <button class="btn primary wide" data-act="new-workout">+ New Workout</button>
-    ${group('Today', asc.filter(w => w.date === t))}
-    ${group('Upcoming', asc.filter(w => w.date > t))}
-    ${group('Recent', asc.filter(w => w.date < t).reverse())}
-    ${S.workouts.length ? '' : '<p class="muted" style="text-align:center;padding:32px 0">No workouts yet.</p>'}`;
+    <div class="row"><a class="btn" href="#/plan">Full plan</a><button class="btn primary" data-act="new-workout">+ New Workout</button></div>
+    ${group(`Plan week ${current} of ${PLAN.weeks.length}`, planSessions().filter(w => planOf(w.id).week === current))}
+    ${group('Today', own.filter(w => w.date === t))}
+    ${group('Upcoming', own.filter(w => w.date > t))}
+    ${group('Recent', recent)}`;
+  }
+
+  function viewPlan(arg) {
+    const current = currentWeek(), n = int(arg, 1, PLAN.weeks.length) ?? current, info = PLAN.weeks[n - 1], hero = todayWorkout();
+    const sessions = k => planSessions().filter(w => planOf(w.id).week === k), left = k => sessions(k).filter(undone).length;
+    const state = k => (!left(k) ? 'completed' : k === current ? 'current' : left(k) < 3 ? 'part done' : 'to do');
+    return `<header class="top"><a class="back" href="#/workouts">${BACK}Workouts</a><a class="btn" href="#/settings">Maxes</a></header>
+    <nav class="weeks" aria-label="Plan weeks">${PLAN.weeks.map(({ week: k }) => `<a class="num ${state(k).replace(' ', '-')}" href="#/plan/${k}" aria-label="Week ${k}, ${PLAN.weeks[k - 1].block}, ${state(k)}" ${k === n ? 'aria-current="page"' : ''}>${k}${left(k) ? '' : TICK}</a>`).join('')}</nav>
+    <div class="top" style="align-items:baseline"><h1>Week ${n}</h1><span class="muted">${3 - left(n)} of 3 done</span></div>
+    <p class="meta">${esc(info.block)}, ${esc(info.intensity)}${info.start && left(n) ? `, planned from ${fmtDate(info.start, { month: 'short', day: 'numeric' })}` : ''}<br>${esc(info.focus)}</p>
+    ${sessions(n).map(w => `<section class="card" aria-label="${esc(w.title)}">
+      <a class="hero-head" href="${link(w)}"><h2 style="font-size:20px">Day ${planOf(w.id).day}</h2><span class="tag ${w.status}">${undone(w) ? w.status === 'live' ? 'Live' : w === hero ? "Today's workout" : '' : `Completed ${fmtDate(w.date, { month: 'short', day: 'numeric' })}`}</span>${CHEV}</a>
+      <p class="warmup">${esc(planOf(w.id).warmup)}</p>
+      <ul class="rows">${w.lifts.map(l => `<li class="${l.load === null ? 'light' : ''}"><span class="name">${esc(l.name)}</span><span class="rx num">${rx(l)}</span>${ramp(l) ? `<span class="hint num">${ramp(l)}</span>` : ''}</li>`).join('')}</ul>
+      ${undone(w) && w !== hero ? `<button class="btn wide" data-act="make-today" data-id="${esc(w.id)}">Set as today's workout</button>` : ''}</section>`).join('')}
+    <p class="hint" style="padding:0 4px">Weights are a percentage of your full max, rounded to the nearest 5 lb.</p>`;
   }
 
   const zoneBar = w => {
@@ -307,11 +383,13 @@
   function viewWorkout(id) {
     const w = byId(id);
     if (!w) return `<a class="back" href="#/workouts">${BACK}Workouts</a><p class="muted" style="padding:32px 0">This workout was deleted.</p>`;
-    const isToday = todayWorkout() === w;
-    return `<header class="top"><a class="back" href="${isToday ? '#/today' : '#/workouts'}">${BACK}${isToday ? 'Today' : 'Workouts'}</a>
+    const isToday = todayWorkout() === w, plan = planOf(id);
+    const back = isToday ? ['#/today', 'Today'] : plan ? [`#/plan/${plan.week}`, `Week ${plan.week}`] : ['#/workouts', 'Workouts'];
+    return `<header class="top"><a class="back" href="${back[0]}">${BACK}${back[1]}</a>
       <button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button></header>
     <section class="card"><h1 style="font-size:25px;line-height:1.15;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere">${esc(w.title)}</h1>
-      <p class="meta">${fmtDate(w.date, { weekday: 'long', month: 'long', day: 'numeric' })}${w.duration ? `, ${w.duration} min planned` : ''}</p>${sessionBlock(w)}
+      <p class="meta">${[plan && PLAN.weeks[plan.week - 1].block, w.date && fmtDate(w.date, { weekday: 'long', month: 'long', day: 'numeric' }), w.duration && `${w.duration} min planned`].filter(Boolean).join(', ')}</p>
+      ${plan ? `<p class="hint" style="margin-bottom:14px">${esc(plan.brief)}</p>` : ''}${sessionBlock(w, true)}
       ${w.accMs && w.status !== 'live' ? `<button class="btn wide" data-act="reset-timer" data-id="${esc(w.id)}">Reset timer</button>` : ''}</section>
     <section class="card" data-detail="${esc(w.id)}"><div id="zonebar">${zoneBar(w)}</div>
       <div class="zones">${ZK.map(z => `<label class="z-${z}">${ZONES[z][0]}<input class="num" type="number" inputmode="numeric" min="0" data-f="z-${z}" value="${w.zones[z] ?? ''}" placeholder="0" aria-label="${ZONES[z][0]} zone minutes"></label>`).join('')}</div>
@@ -319,7 +397,8 @@
       <div id="mephint">${mepHint(w)}</div></section>
     <section class="card" data-detail="${esc(w.id)}"><label class="field"><span>Session notes</span><textarea data-f="notes" maxlength="4000" placeholder="How did it move?">${esc(w.notes)}</textarea></label></section>
     <div class="stack">${isToday ? '' : `<button class="btn primary" data-act="make-today" data-id="${esc(w.id)}">${w.status === 'completed' ? 'Repeat this today' : "Set as today's workout"}</button>`}
-      <button class="btn danger" data-act="del-workout" data-id="${esc(w.id)}">Delete workout</button></div>`;
+      ${plan ? saved(id) ? `<button class="btn danger" data-act="del-workout" data-id="${esc(w.id)}">Reset to the plan</button>` : ''
+        : `<button class="btn danger" data-act="del-workout" data-id="${esc(w.id)}">Delete workout</button>`}</div>`;
   }
 
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -350,14 +429,19 @@
   function viewSettings() {
     const samples = S.workouts.filter(w => w.sample).length;
     return `<a class="back" href="#/today">${BACK}Today</a><header class="top"><h1>Settings</h1></header>
+    <form class="card stack" data-form="maxes" aria-label="Maxes" novalidate><h2 style="font-size:20px">Maxes</h2>
+      <p class="muted">Plan percentages are of your full max, as in your spreadsheet, not the 90% training max. Weights round to the nearest 5 lb.</p>
+      <div class="g2">${MK.map(k => `<label class="field"><span>${esc(MAXES[k])} (lb)</span><input name="${k}" type="number" inputmode="numeric" min="45" max="1500" value="${S.maxes[k]}"></label>`).join('')}</div>
+      <button class="btn primary">Save maxes</button>
+      ${MK.some(k => S.maxes[k] !== PLAN.maxes[k]) ? `<button type="button" class="btn" data-act="reset-maxes">Reset to ${MK.map(k => PLAN.maxes[k]).join(' / ')}</button>` : ''}</form>
     <section class="card"><h2 style="font-size:20px;margin-bottom:10px">Daily targets</h2>
       <div class="g3" data-goals>${numField('Calories in', 'in', S.goals.in)}${numField('Calories out', 'out', S.goals.out)}${numField('Active min', 'min', S.goals.min)}</div></section>
     <section class="card stack"><h2 style="font-size:20px">Backup</h2>
       <p class="muted">Everything lives on this device only. Export now and then, and save the file to iCloud Drive.</p>
       <button class="btn primary" data-act="export">Export backup (JSON)</button><button class="btn" data-act="import">Import backup</button></section>
     <section class="card stack"><h2 style="font-size:20px">Data</h2>
-      <p class="muted">${plural(S.workouts.length, 'workout')}, ${S.entries.length} log entries.</p>
-      ${samples ? `<button class="btn" data-act="clear-samples">Remove ${plural(samples, 'sample workout')}</button>` : ''}
+      <p class="muted">${plural(S.workouts.length, 'saved workout')}, ${S.entries.length} log entries. The plan itself is built in.</p>
+      ${samples ? `<button class="btn" data-act="clear-samples">Remove ${plural(samples, 'old sample workout')}</button>` : ''}
       <button class="btn danger" data-act="reset">Erase everything</button></section>`;
   }
 
@@ -367,14 +451,14 @@
   function render() {
     let [, page = 'today', id = ''] = location.hash.split('/');
     try { id = decodeURIComponent(id); } catch { id = ''; }
-    const views = { today: viewToday, workouts: viewWorkouts, workout: viewWorkout, log: viewLog, settings: viewSettings };
+    const views = { today: viewToday, workouts: viewWorkouts, workout: viewWorkout, plan: viewPlan, log: viewLog, settings: viewSettings };
     if (!Object.hasOwn(views, page)) page = 'today';
     const route = page + '/' + id, fk = document.activeElement?.dataset?.fk;
     if (rec && page !== 'log') stopMic();
     $('#view').innerHTML = views[page](id);
     popped = null; renderedDay = dayKey();
     const w = page === 'workout' && byId(id);
-    const tab = page === 'settings' || (w && w === todayWorkout()) ? 'today' : page === 'workout' ? 'workouts' : page;
+    const tab = page === 'settings' || (w && w === todayWorkout()) ? 'today' : page === 'workout' || page === 'plan' ? 'workouts' : page;
     for (const a of $$('.tabs a')) a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     if (route !== lastRoute) {
       scrollTo(0, 0);
@@ -432,9 +516,10 @@
 
   function workoutSheet(w) {
     editing = { kind: 'workout', id: w?.id ?? null, draft: w ? structuredClone(w) : {
-      title: '', date: dayKey(), duration: 75, notes: '', lifts: [{ name: '', sets: 5, reps: '2', load: 75, unit: '%', zone: 'yellow', done: [] }] } };
+      title: '', date: dayKey(), duration: 75, notes: '', lifts: [{ name: '', sets: 5, reps: '2', load: 75, unit: '%', zone: 'yellow', rpe: '', done: [] }] } };
     drawWorkoutSheet();
   }
+  const draftTarget = l => { const w = weight(normLift(l)); return w ? `Working weight <b>${w}</b>` : ''; };
   function drawWorkoutSheet() {
     const d = editing.draft, top = sheet.open ? sheet.scrollTop : 0;
     openSheet(editing.id ? 'Edit workout' : 'New workout', 'workout', `
@@ -447,8 +532,10 @@
         <div class="g2"><label class="field"><span>Sets</span><input data-k="sets" type="number" inputmode="numeric" min="1" max="20" value="${esc(l.sets)}"></label>
         <label class="field"><span>Reps</span><input data-k="reps" maxlength="12" autocomplete="off" value="${esc(l.reps)}" placeholder="2 or 1+1"></label></div>
         <div class="g2"><label class="field"><span>Load</span><input data-k="load" type="number" inputmode="decimal" step="any" min="0" value="${esc(l.load)}" placeholder="Optional"></label>
-        <label class="field"><span>Unit</span><select data-k="unit">${UNITS.map(u => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${u === '%' ? '% of max' : u}</option>`).join('')}</select></label></div>
-        <label class="field"><span>Target zone</span><select data-k="zone">${ZK.map(z => `<option value="${z}" ${z === l.zone ? 'selected' : ''}>${ZONES[z].join(', ')}</option>`).join('')}</select></label>
+        <label class="field"><span>Unit</span><select data-k="unit">${UNITS.map(u => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${MAXES[u] ? `% of ${esc(MAXES[u])}` : u === '%' ? '% (no max)' : u}</option>`).join('')}</select></label></div>
+        <output class="num" data-target>${draftTarget(l)}</output>
+        <div class="g2"><label class="field"><span>Target RPE</span><input data-k="rpe" type="number" inputmode="decimal" step="any" min="1" max="10" value="${esc(l.rpe)}" placeholder="Optional"></label>
+        <label class="field"><span>Target zone</span><select data-k="zone"><option value="">None</option>${ZK.map(z => `<option value="${z}" ${z === l.zone ? 'selected' : ''}>${ZONES[z].join(', ')}</option>`).join('')}</select></label></div>
       </fieldset>`).join('')}
       <button type="button" class="btn" data-act="add-lift">+ Add lift</button>
       <label class="field"><span>Notes</span><textarea name="notes" maxlength="4000" placeholder="Cues, rest times, warm-up">${esc(d.notes)}</textarea></label>
@@ -466,13 +553,13 @@
     const lifts = d.lifts.filter(l => l.name.trim());
     if (!lifts.length) return problem('Name at least one lift');
     if (lifts.length < d.lifts.length) return problem('Name every lift, or remove the blank one');
-    if (!validDay(d.date)) return problem('Pick a date');
+    if (!validDay(d.date) && (d.date || !planOf(editing.id))) return problem('Pick a date');
     const title = d.title.trim() || lifts.slice(0, 2).map(l => l.name.trim()).join(' + ');
     // The session may have moved on while the sheet was open, so only take the edited fields.
     const old = editing.id && byId(editing.id);
     const edited = { title, date: d.date, duration: d.duration, notes: d.notes, lifts, sample: false };
     const w = normWorkout(old ? { ...old, ...edited } : edited);
-    if (old) S.workouts[S.workouts.indexOf(old)] = w;
+    if (old) S.workouts[S.workouts.indexOf(own(old.id))] = w;
     else {
       S.workouts.push(w);
       if (w.date === dayKey() && todayWorkout()?.status !== 'live') S.todayId = w.id;
@@ -544,7 +631,7 @@
   async function importBackup(file) {
     let next;
     try { next = normalize(JSON.parse(await file.text())); } catch { return toast("That file isn't a Barbell backup. Nothing changed."); }
-    if (!confirm(`Replace everything on this device with this backup? It has ${plural(next.workouts.length, 'workout')} and ${next.entries.length} log entries.`)) return;
+    if (!confirm(`Replace everything on this device with this backup? It has ${plural(next.workouts.length, 'saved workout')} and ${next.entries.length} log entries.`)) return;
     const prev = S;
     S = next; save(); go('#/today');
     toast('Backup imported', 'Undo', () => { S = prev; save(); render(); });
@@ -559,27 +646,32 @@
     toast(msg, 'Undo', () => { S[list].splice(i, 0, gone); save(); render(); });
   }
   const ACTIONS = {
-    status: el => setStatus(byId(el.closest('[data-w]').dataset.w), el.dataset.v),
+    status: el => setStatus(own(el.closest('[data-w]').dataset.w), el.dataset.v),
     set(el) {
-      const w = byId(el.closest('[data-w]').dataset.w), { i, j } = el.dataset, d = w.lifts[i].done;
+      const w = log(el.closest('[data-w]').dataset.w), { i, j } = el.dataset, d = w.lifts[i].done;
       d[j] = !d[j]; popped = d[j] ? `${w.id}-${i}-${j}` : null;
       save(); render();
     },
     all(el) {
-      const l = byId(el.closest('[data-w]').dataset.w).lifts[el.dataset.i];
+      const l = log(el.closest('[data-w]').dataset.w).lifts[el.dataset.i];
       l.done = l.done.map(() => !l.done.every(Boolean));
       save(); render();
     },
     'edit-workout': el => workoutSheet(byId(el.dataset.id)),
     'new-workout': () => workoutSheet(null),
     'make-today': el => makeToday(byId(el.dataset.id)),
-    'del-workout'(el) { removeWithUndo('workouts', el.dataset.id, 'Workout deleted'); go('#/workouts'); },
+    'del-workout'(el) { const plan = planOf(el.dataset.id);
+      removeWithUndo('workouts', el.dataset.id, plan ? 'Back to the plan' : 'Workout deleted');
+      plan ? render() : go('#/workouts');
+    },
+    extras() { showExtras = !showExtras; render(); },
+    'reset-maxes'() { setMaxes(PLAN.maxes, 'Maxes reset'); },
     'reset-timer'(el) { const w = byId(el.dataset.id), ms = w.accMs; w.accMs = 0; save(); render(); toast('Timer reset', 'Undo', () => { w.accMs = ms; save(); render(); }); },
     'fill-meps'(el) {
-      const w = byId(el.closest('[data-detail]').dataset.detail);
+      const w = log(el.closest('[data-detail]').dataset.detail);
       w.meps = zoneMeps(w); save(); $('[data-f=meps]').value = w.meps; $('#mephint').innerHTML = '';
     },
-    'add-lift'() { readWorkoutSheet().lifts.push({ name: '', sets: 3, reps: '3', load: '', unit: '%', zone: 'green', done: [] }); drawWorkoutSheet(); },
+    'add-lift'() { readWorkoutSheet().lifts.push({ name: '', sets: 3, reps: '3', load: '', unit: '%', zone: null, rpe: '', done: [] }); drawWorkoutSheet(); },
     'rm-lift'(el) { readWorkoutSheet().lifts.splice(el.dataset.i, 1); drawWorkoutSheet(); },
     quick: el => entrySheet(el.dataset.v),
     preset(el) {
@@ -601,8 +693,8 @@
       toast('Sample workouts removed', 'Undo', () => { S.workouts = prev; save(); render(); });
     },
     reset() {
-      if (!confirm('Erase all workouts, meals and notes on this device? This cannot be undone.')) return;
-      S = normalize({ workouts: [], entries: [] }); save(); go('#/today'); toast('Everything erased');
+      if (!confirm('Erase all your workouts, plan progress, maxes, meals and notes on this device? This cannot be undone.')) return;
+      S = normalize({ v: 2, workouts: [], entries: [] }); save(); go('#/today'); toast('Everything erased');
     },
   };
 
@@ -616,6 +708,12 @@
     const kind = e.target.dataset.form;
     if (kind === 'entry') saveEntry(e.target);
     if (kind === 'workout') saveWorkout();
+    if (kind === 'maxes') {
+      const next = Object.fromEntries(MK.map(k => [k, validMax(e.target.elements[k].value)]));
+      if (Object.values(next).includes(null)) return toast('Enter each max in lb, from 45 to 1500');
+      document.activeElement?.blur();
+      setMaxes(next, 'Maxes saved. All weights updated.');
+    }
     if (kind === 'log') {
       dropMic();
       const meal = draft.mode === 'meal';
@@ -630,9 +728,16 @@
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
     if (d.draft) { draft[d.draft] = el.value; return; }
+    const lift = el.closest('[data-lift]');
+    if (lift) {
+      const get = k => $(`[data-k=${k}]`, lift);
+      if (d.k === 'name' && (MAXES[get('unit').value] || get('unit').value === '%')) get('unit').value = maxFor(el.value);
+      $('[data-target]', lift).innerHTML = draftTarget(Object.fromEntries($$('[data-k]', lift).map(i => [i.dataset.k, i.value])));
+      return;
+    }
     const box = el.closest('[data-detail]');
     if (box && d.f) {
-      const w = byId(box.dataset.detail);
+      const w = log(box.dataset.detail);
       if (!w) return;
       if (d.f.startsWith('z-')) w.zones[d.f.slice(2)] = int(el.value, 0, 600);
       else if (d.f === 'notes') w.notes = el.value;
@@ -660,4 +765,9 @@
   navigator.storage?.persist?.().catch(() => {});
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
   render();
-})();
+  save(); // last, because a failed save shows a toast
+};
+
+// A phone still holding the previous index.html would run this file without plan.js.
+if (window.BARBELL_PLAN) startApp();
+else document.head.append(Object.assign(document.createElement('script'), { src: './plan.js', onload: startApp }));
