@@ -160,13 +160,19 @@
     const e = S.entries.filter(x => x.day === day);
     return { in: sum(e, x => x.type === 'meal' && x.kcal), out: sum(e, x => x.type === 'burn' && x.kcal), min: sum(e, x => x.min) };
   }
+  const stopClock = w => { w.accMs = elapsed(w); w.startedAt = null; };
+  /** Only one session runs at a time. Returns true if another one had to be paused. */
+  function pauseOthers(w) {
+    const live = S.workouts.filter(o => o !== w && o.status === 'live');
+    for (const o of live) { stopClock(o); o.status = 'scheduled'; }
+    return live.length > 0;
+  }
   function setStatus(w, to) {
     if (w.status === to) return;
     const from = w.status;
-    const stop = x => { x.accMs = elapsed(x); x.startedAt = null; };
-    if (from === 'live') stop(w);
+    if (from === 'live') stopClock(w);
     if (to === 'live') {
-      for (const o of S.workouts) if (o !== w && o.status === 'live') { stop(o); o.status = 'scheduled'; }
+      pauseOthers(w);
       w.startedAt = Date.now();
       if (from === 'scheduled') { w.date = dayKey(); S.todayId = w.id; }
     }
@@ -182,20 +188,23 @@
       S.workouts.push(w);
     }
     w.date = dayKey(); S.todayId = w.id;
-    save(); go('#/today'); toast("Set as today's workout");
+    const paused = pauseOthers(w);
+    save(); go('#/today'); toast(`Set as today's workout${paused ? '. Your live session is paused.' : ''}`);
   }
   function addEntry(type, data) {
     const e = normEntry({ type, ...data, id: uid(), ts: Date.now(), day: dayKey() });
     S.entries.push(e); save(); render();
     toast(type === 'note' ? 'Note saved' : `${e.text}: ${n0(e.kcal)} kcal logged`, 'Undo', () => { S.entries = S.entries.filter(x => x.id !== e.id); save(); render(); });
   }
-  /** Reads calories out of "chicken bowl 650" or "2 eggs 140 calories and toast". */
+  /** Reads calories out of "chicken bowl 650", or adds up "eggs 200 cal and toast 150 cal". */
   function parseMeal(raw) {
-    const s = raw.trim();
-    const m = s.match(/(\d[\d,]*)\s*(?:k?cals?|calories|kilocalories)\b\.?/i) || s.match(/(?:^|\s)(\d[\d,]*)\.?$/);
-    if (!m) return { text: s, kcal: null };
-    const rest = (s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/[\s,:–-]+$/, '').trim();
-    return { text: rest || 'Meal', kcal: int(m[1], 0, 20000) };
+    const s = raw.trim(), figure = '(\\d[\\d,]*(?:\\.\\d+)?)';
+    const labelled = new RegExp(`${figure}\\s*(?:k?cals?|calories|kilocalories)\\b\\.?`, 'gi');
+    const pattern = s.search(labelled) >= 0 ? labelled : new RegExp(`(?:^|\\s)${figure}\\.?$`, 'g');
+    const found = [...s.matchAll(pattern)];
+    if (!found.length) return { text: s, kcal: null };
+    const rest = s.replace(pattern, ' ').replace(/\s+/g, ' ').replace(/ ,/g, ',').replace(/[\s,:–-]+$/, '').trim();
+    return { text: rest || 'Meal', kcal: int(sum(found, m => num(m[1])), 0, 20000) };
   }
 
   /* ---------- shared view pieces ---------- */
@@ -246,15 +255,15 @@
       <a class="hero-head" href="#/workout/${encodeURIComponent(w.id)}"><h2>${esc(w.title)}</h2>${CHEV}</a>
       <p class="meta">${[w.duration && `${w.duration} min planned`, plural(w.lifts.length, 'lift'), w.date !== t && `started ${fmtDate(w.date)}`].filter(Boolean).join(', ')}</p>
       ${sessionBlock(w)}
-      <div class="row"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
-      <a class="btn" href="#/workout/${encodeURIComponent(w.id)}">Effort & notes</a>
+      <div class="row" style="margin-top:6px"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
+      <a class="btn" href="#/workout/${encodeURIComponent(w.id)}">Log effort</a>
       <button class="btn" data-act="new-workout" aria-label="Add new workout">+ New</button></div></section>`
     : `<section class="card stack"><h2>No workout today</h2>
       ${next ? `<p class="muted">Next up ${fmtDate(next.date)}: ${esc(next.title)}</p><button class="btn primary" data-act="make-today" data-id="${esc(next.id)}">Do it today</button>` : '<p class="muted">Add a session to start tracking sets.</p>'}
       <button class="btn" data-act="new-workout">+ New Workout</button></section>`}
     <section class="card" aria-label="Calories in and out">
       <div class="net"><b class="num">${net < 0 ? '−' : ''}${n0(Math.abs(net))}</b><span class="muted">kcal ${net < 0 ? 'net deficit' : net > 0 ? 'net surplus' : 'net'}</span></div>
-      <div class="meters">${meter('In', d.in, S.goals.in, '')}${meter('Out', d.out, S.goals.out, '', 'ember')}${meter('Active', d.min, S.goals.min, ' min', 'ember')}</div>
+      <div class="meters">${meter('Calories In', d.in, S.goals.in, '')}${meter('Calories Out', d.out, S.goals.out, '', 'ember')}${meter('Active Minutes', d.min, S.goals.min, ' min', 'ember')}</div>
       <div class="row"><button class="btn primary" data-act="quick" data-v="meal">+ Meal</button><button class="btn primary" data-act="quick" data-v="burn">+ Burn</button></div>
     </section>`;
   }
@@ -286,7 +295,7 @@
 
   const zoneBar = w => {
     const total = zoneMin(w);
-    return `<div class="status-line" style="margin-top:0"><h2 style="font-size:20px">MyZone effort</h2><span class="count num">${plural(total, 'min')}</span></div>
+    return `<div class="status-line" style="margin-top:0"><h2 style="font-size:20px">MyZone effort</h2><span class="count num">${n0(total)} min</span></div>
       <div class="zonebar" role="img" aria-label="${ZK.map(z => `${ZONES[z][0]} ${w.zones[z] || 0} minutes`).join(', ')}">${ZK.filter(z => w.zones[z]).map(z => `<i class="z-${z}" style="flex:${w.zones[z]}"></i>`).join('')}</div>`;
   };
   const mepHint = w => {
@@ -389,10 +398,12 @@
   const sheet = $('#sheet');
   let editing = null; // { kind: 'entry' | 'workout', ... }
   function openSheet(title, form, body, saveLabel = 'Save') {
-    sheet.innerHTML = `<form data-form="${form}" novalidate><div class="sheet-head"><button type="button" data-act="close">Cancel</button><h2 id="sheet-title">${title}</h2><button>${saveLabel}</button></div><div class="stack">${body}</div></form>`;
+    sheet.innerHTML = `<form data-form="${form}" novalidate><div class="sheet-head"><button type="button" data-act="close">Cancel</button><h2 id="sheet-title" tabindex="-1" autofocus>${title}</h2><button>${saveLabel}</button><p class="problem" role="alert"></p></div><div class="stack">${body}</div></form>`;
     if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
   }
+  /** A toast would sit behind the modal sheet, so say it inside. */
+  const problem = msg => { $('.problem', sheet).textContent = msg; };
   function entrySheet(type, vals = {}, id = null) {
     editing = { kind: 'entry', type, id };
     const presets = type === 'meal' ? MEALS : type === 'burn' ? BURNS : [];
@@ -409,9 +420,9 @@
     let txt = text(f.get('text') ?? '', 1000), kcal = int(f.get('kcal'), 0, 20000);
     const min = int(f.get('min'), 0, 1440) ?? 0;
     if (type === 'meal' && kcal === null) ({ text: txt, kcal } = parseMeal(txt));
-    if (type === 'note' && !txt) return toast('Write a note first');
-    if (type === 'meal' && kcal === null) return toast('Add the calories');
-    if (type === 'burn' && kcal === null && !min) return toast('Add calories or active minutes');
+    if (type === 'note' && !txt) return problem('Write a note first');
+    if (type === 'meal' && kcal === null) return problem('Add the calories');
+    if (type === 'burn' && kcal === null && !min) return problem('Add calories or active minutes');
     const data = { text: txt || (type === 'meal' ? 'Meal' : 'Activity'), kcal, min };
     sheet.close();
     if (!id) return addEntry(type, data);
@@ -453,9 +464,9 @@
   function saveWorkout() {
     const d = readWorkoutSheet();
     const lifts = d.lifts.filter(l => l.name.trim());
-    if (!lifts.length) return toast('Name at least one lift');
-    if (lifts.length < d.lifts.length) return toast('Name every lift, or remove the blank one');
-    if (!validDay(d.date)) return toast('Pick a date');
+    if (!lifts.length) return problem('Name at least one lift');
+    if (lifts.length < d.lifts.length) return problem('Name every lift, or remove the blank one');
+    if (!validDay(d.date)) return problem('Pick a date');
     const title = d.title.trim() || lifts.slice(0, 2).map(l => l.name.trim()).join(' + ');
     // The session may have moved on while the sheet was open, so only take the edited fields.
     const old = editing.id && byId(editing.id);
@@ -476,20 +487,22 @@
     if (b) { b.classList.toggle('on', !!rec); $('span', b).textContent = rec ? 'Listening, tap to stop' : 'Tap to Speak'; }
     if (n) { n.textContent = micNote; n.hidden = !micNote; }
   }
+  let hearing = 0; // results from any earlier recording are ignored
+  function dropMic() { hearing++; stopMic(); }
   function stopMic() { const r = rec; rec = null; try { r?.stop(); } catch { /* already stopped */ } micUi(); }
   function startMic() {
-    const r = new Speech(), base = draft.text.trim(), mode = draft.mode;
+    const r = new Speech(), base = draft.text.trim(), mode = draft.mode, mine = ++hearing;
     let heard = '';
     micNote = '';
     r.lang = 'en-US'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
     r.onresult = ev => {
-      if (draft.mode !== mode) return;
+      if (mine !== hearing) return;
       heard = [...ev.results].map(x => x[0].transcript).join(' ').trim();
       draft.text = [base, heard].filter(Boolean).join(' ');
       const el = $('[data-draft=text]'); if (el) el.value = draft.text;
     };
     r.onerror = ev => {
-      if (ev.error === 'aborted') return;
+      if (mine !== hearing || ev.error === 'aborted') return;
       micNote = {
         'not-allowed': 'Microphone or dictation is off for this app. Type below, or use the mic key on your keyboard.',
         'service-not-allowed': "Voice entry isn't available here. Type below, or use the mic key on your keyboard.",
@@ -500,7 +513,8 @@
     };
     r.onend = () => {
       if (rec === r) rec = null;
-      if (heard && mode === 'meal' && draft.mode === mode) {
+      if (mine !== hearing) return micUi();
+      if (heard && mode === 'meal') {
         const m = parseMeal(draft.text);
         if (m.kcal !== null) {
           Object.assign(draft, { text: m.text, kcal: String(m.kcal) });
@@ -575,7 +589,7 @@
     },
     'edit-entry'(el) { const e = S.entries.find(x => x.id === el.dataset.id); entrySheet(e.type, e, e.id); },
     'del-entry'(el) { removeWithUndo('entries', el.dataset.id, 'Entry deleted'); render(); },
-    mode(el) { if (rec) stopMic(); draft.mode = el.dataset.v; if (Speech) micNote = ''; render(); },
+    mode(el) { dropMic(); draft.mode = el.dataset.v; if (Speech) micNote = ''; render(); },
     mic: () => (rec ? stopMic() : startMic()),
     close: () => sheet.close(),
     toast() { $('#toast').classList.remove('show'); const f = toastFn; toastFn = null; f?.(); },
@@ -603,7 +617,7 @@
     if (kind === 'entry') saveEntry(e.target);
     if (kind === 'workout') saveWorkout();
     if (kind === 'log') {
-      if (rec) stopMic();
+      dropMic();
       const meal = draft.mode === 'meal';
       let txt = draft.text.trim(), kcal = int(draft.kcal, 0, 20000);
       if (meal && kcal === null) ({ text: txt, kcal } = parseMeal(txt));
