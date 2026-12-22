@@ -1,0 +1,13 @@
+{
+  "name": "barbell-app",
+  "private": true,
+  "description": "Dev tooling only. The app itself has no build step and no dependencies.",
+  "scripts": {
+    "start": "python3 -m http.server 8080 --directory docs",
+    "verify": "PLAYWRIGHT_BROWSERS_PATH=./node_modules/.browsers node scripts/verify.mjs",
+    "verify:install": "npm install && PLAYWRIGHT_BROWSERS_PATH=./node_modules/.browsers playwright install webkit"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}
