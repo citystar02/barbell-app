@@ -191,7 +191,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean (mid-thigh; squat or power)", "sets": 5, "reps": "2", "rpe": 7, "load": 76, "unit": "cj", "cue": "Hang at mid-thigh, bar close, fast elbows. Squat clean if the load allows; power clean is fine."},
   {"name": "Jerk from rack (power or split)", "sets": 4, "reps": "2", "rpe": 7.5, "load": 76, "unit": "cj", "cue": "Heavier overhead practice than Days A/B. Dip straight, lock out, head through. Rack the bar (no blocks)."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "4", "rpe": 7, "load": 70.5, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. Start ~135–155, up to 185 if clean; log your working weight. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "load": 40, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. Target 40% of your deadlift max. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 3, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "10 min", "rpe": 4, "cue": "Conversational pace."}
@@ -225,7 +225,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean (mid-thigh; squat or power)", "sets": 3, "reps": "2", "rpe": 5.5, "load": 72, "unit": "cj", "cue": "Hang at mid-thigh, bar close, fast elbows. Squat clean if the load allows; power clean is fine. Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
   {"name": "Jerk from rack (power or split)", "sets": 2, "reps": "3", "rpe": 5.5, "load": 72, "unit": "cj", "cue": "Easy jerks, crisp lockout. Rack the bar (no blocks). Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
   {"name": "Pause back squat (2-sec pause)", "sets": 2, "reps": "3", "rpe": 5.5, "load": 72, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank. Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 5.5, "cue": "Deload hinge: light and crisp, RPE 5.5. Hinge, soft knees, feel the stretch."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 5.5, "load": 35, "unit": "deadlift", "cue": "Deload hinge: light and crisp, RPE 5.5. Hinge, soft knees, feel the stretch."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "30s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -259,7 +259,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 4, "reps": "2", "rpe": 7.5, "load": 78, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 3, "reps": "2", "rpe": 7.5, "load": 80, "unit": "cj", "cue": "Heavier overhead practice than Days A/B. Dip straight, lock out, head through. Rack the bar (no blocks)."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "4", "rpe": 7, "load": 75, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "load": 42.5, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 3, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -293,7 +293,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 4, "reps": "2", "rpe": 7.5, "load": 80, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 3, "reps": "2", "rpe": 8, "load": 83, "unit": "cj", "cue": "Heavier overhead practice than Days A/B. Dip straight, lock out, head through. Rack the bar (no blocks)."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "3", "rpe": 7.5, "load": 78, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 3, "reps": "8", "rpe": 7, "load": 45, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 3, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 3, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -327,7 +327,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 4, "reps": "1", "rpe": 8, "load": 82, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 3, "reps": "1", "rpe": 8, "load": 85, "unit": "cj", "cue": "Heavier overhead practice than Days A/B. Dip straight, lock out, head through. Rack the bar (no blocks)."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "3", "rpe": 7.5, "load": 78, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "load": 47.5, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "10 min", "rpe": 4, "cue": "Conversational pace."}
@@ -361,7 +361,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 3, "reps": "1", "rpe": 8, "load": 85, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 3, "reps": "1", "rpe": 8, "load": 85, "unit": "cj", "cue": "Heavier overhead practice than Days A/B. Dip straight, lock out, head through. Rack the bar (no blocks)."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "3", "rpe": 8, "load": 80, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "load": 50, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "10 min", "rpe": 4, "cue": "Conversational pace."}
@@ -395,7 +395,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean (mid-thigh; squat or power)", "sets": 3, "reps": "2", "rpe": 5.5, "load": 72, "unit": "cj", "cue": "Hang at mid-thigh, bar close, fast elbows. Squat clean if the load allows; power clean is fine. Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
   {"name": "Jerk from rack (power or split)", "sets": 2, "reps": "3", "rpe": 6, "load": 75, "unit": "cj", "cue": "Easy jerks, crisp lockout. Rack the bar (no blocks). Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
   {"name": "Pause back squat (2-sec pause)", "sets": 2, "reps": "3", "rpe": 5.5, "load": 72, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank. Active deload: ~40% less volume while keeping loads crisp (~70–78%) to maintain neural sharpness."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 5.5, "cue": "Deload hinge: light and crisp, RPE 5.5. Hinge, soft knees, feel the stretch."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 5.5, "load": 37.5, "unit": "deadlift", "cue": "Deload hinge: light and crisp, RPE 5.5. Hinge, soft knees, feel the stretch."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "30s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -429,7 +429,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 3, "reps": "2", "rpe": 7.5, "load": 80, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 2, "reps": "2", "rpe": 7.5, "load": 80, "unit": "cj", "cue": "Sharp jerks only, not a grind. Rack the bar (no blocks). Skip if the hang-clean jerks already felt heavy."},
   {"name": "Pause back squat (2-sec pause)", "sets": 3, "reps": "3", "rpe": 7, "load": 75, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "load": 45, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -463,7 +463,7 @@ window.BARBELL_PLAN = {
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 3, "reps": "2", "rpe": 7, "load": 75, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Jerk from rack (power or split)", "sets": 2, "reps": "2", "rpe": 7, "load": 75, "unit": "cj", "cue": "Sharp jerks only, not a grind. Rack the bar (no blocks). Skip if the hang-clean jerks already felt heavy."},
   {"name": "Pause back squat (2-sec pause)", "sets": 2, "reps": "3", "rpe": 6.5, "load": 72, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "load": 42.5, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch. If running optional Day D (deadlift) this week, trim RDL to 2×8 @ RPE 6.5–7 to manage lumbar load."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "15 min", "rpe": 4, "cue": "Conversational pace."}
@@ -496,7 +496,7 @@ window.BARBELL_PLAN = {
   {"name": "Power snatch from floor", "sets": 2, "reps": "2", "rpe": 6, "load": 70, "unit": "snatch", "cue": "Power catch (no full squat). Same first pull as Day A; punch under just enough. Stop if the bar loops or you catch low."},
   {"name": "Hang clean + jerk (1 clean + 1 jerk per set)", "sets": 2, "reps": "2", "rpe": 6, "load": 70, "unit": "cj", "cue": "Hang at mid-thigh. Squat clean if the load allows; power clean is fine if you feel rushed. Reset, then jerk. If the clean is missed, skip the jerk."},
   {"name": "Pause back squat (2-sec pause)", "sets": 2, "reps": "3", "rpe": 6, "load": 70, "unit": "back", "cue": "2-sec pause in the hole, then stand. Moderate: Day A already had your main back squat. Leave reps in the tank."},
-  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch."},
+  {"name": "Romanian deadlift (hamstrings)", "sets": 2, "reps": "8", "rpe": 7, "load": 37.5, "unit": "deadlift", "cue": "Working sets, not a grind. Hinge, soft knees, feel the stretch."},
   {"name": "Pull-up or lat pulldown (upper back)", "sets": 2, "reps": "8", "rpe": 7, "cue": "Band-assisted is fine. Full hang, chest up."},
   {"name": "Plank or hanging knee raise (core)", "sets": 2, "reps": "40s", "rpe": 6},
   {"name": "Conditioning: Zone 2 bike, walk or row", "sets": 1, "reps": "10 min", "rpe": 4, "cue": "Conversational pace."}

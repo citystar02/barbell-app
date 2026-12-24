@@ -28,9 +28,9 @@ const MORNING = new Date('2026-12-23T10:00:00-08:00').getTime(); // fixed, so we
 const CHECK_MS = 120_000;
 /** [week, day, exercise, sets, reps, percent, target lb], from the spreadsheet and not from the app. */
 const TARGETS = JSON.parse(await readFile(path.join(ROOT, 'scripts/plan-targets.json'), 'utf8'));
-const ACCESSORIES = 164; // spreadsheet rows with sets but no percentage
+const ACCESSORIES = 154; // spreadsheet rows with sets but no percentage
 const SESSIONS = 51; // 14 weeks of A, B and C, and Day D in weeks 4 to 12
-const CACHE = 'barbell-cache-v3';
+const CACHE = 'barbell-cache-v4';
 const daysOf = week => ['A', 'B', 'C', ...(week >= 4 && week <= 12 ? ['D'] : [])];
 
 /* ---------- output ---------- */
@@ -711,14 +711,14 @@ check('22 Opens on Week 4 Day A with its weights, whatever the date', async t =>
   return `${WEEK4A.map(s => s.match(/\d+ lb/)[0]).join(' / ')} on ${seen.join(', ')}`;
 });
 
-check(`23 All 175 weights on the plan and on ${SESSIONS} Workout Details`, async t => {
-  same('spreadsheet rows', TARGETS.length, 175); same('my rounding against the spreadsheet', withMaxes(MAXES), TARGETS);
+check(`23 All 185 weights on the plan and on ${SESSIONS} Workout Details`, async t => {
+  same('spreadsheet rows', TARGETS.length, 185); same('my rounding against the spreadsheet', withMaxes(MAXES), TARGETS);
   const d = await t.device(); await d.open();
   await d.openPlan(); await d.week(4);
   const lbs = async day => rowsIn(await d.region(`Week 4 Day ${day}`).innerText()).flatMap(r => r[1].match(/(\d+) lb/)?.[1] ?? []).join('/');
-  same('Week 4 Day B, C and D', [await lbs('B'), await lbs('C'), await lbs('D')], ['170/170/205/185', '140/175/175/215', '280']);
+  same('Week 4 Day B, C and D', [await lbs('B'), await lbs('C'), await lbs('D')], ['170/170/205/185', '140/175/175/215/160', '280']);
   const n = await planMatches(d, MAXES, true);
-  same('rows counted', n, { loaded: 175, light: ACCESSORIES, pages: SESSIONS, loadedOnDetail: 175, lightOnDetail: ACCESSORIES });
+  same('rows counted', n, { loaded: 185, light: ACCESSORIES, pages: SESSIONS, loadedOnDetail: 185, lightOnDetail: ACCESSORIES });
   return `${n.loaded} weights on 14 weeks, ${n.loadedOnDetail} on ${n.pages} Details with matching plates, no others; ${n.light} accessories without a weight`;
 });
 
@@ -993,7 +993,12 @@ const HINGE = 'Deadlift & hinge prep, ~10 min';
 
 check('38 A new deadlift max moves every deadlift weight, live, and nothing else', async t => {
   const d = await t.device(), rows = TARGETS.filter(r => liftOf(r[2]) === 'deadlift');
-  same('deadlift rows', rows.map(r => `${r[0]}${r[1]}`), [4, 5, 6, 7, 8, 9, 10, 11, 12].map(w => `${w}D`));
+  const RDL = { 4: [40, 160], 5: [35, 140], 6: [42.5, 170], 7: [45, 180], 8: [47.5, 190], 9: [50, 200], 10: [37.5, 150], 11: [45, 180], 12: [42.5, 170], 13: [37.5, 150] };
+  same('deadlift rows', rows.map(r => `${r[0]}${r[1]}`), [...[4, 5, 6, 7, 8, 9, 10, 11, 12].map(w => `${w}D`), ...Object.keys(RDL).map(w => `${w}C`)].sort((a, b) => parseInt(a) - parseInt(b) || a.slice(-1).localeCompare(b.slice(-1))));
+  same('deadlift rows counted', rows.length, 19);
+  const rdlLine = async (d, w, m = 1) => { const sr = w <= 7 && w !== 5 ? 3 : 2, [pct, lb] = RDL[w]; return eq(`Week ${w} RDL`, () => d.lift('Romanian deadlift (hamstrings)'), `Romanian deadlift (hamstrings) ${sr}×8 @ ${pct}% · ${Math.floor(pct * 400 * m / 500 + 0.5) * 5} lb RPE ${w === 5 || w === 10 ? 5.5 : 7}`); };
+  const rdlAll = async (d, m = 1) => { for (const w of Object.keys(RDL).map(Number)) { await d.session(w, 'C'); await rdlLine(d, w, m); } };
+  await rdlAll(d);
   await d.session(4, 'D'); await eq('at 400', () => d.lift(DEADLIFT), `${DEADLIFT} 3×5 @ 70% · 280 lb RPE 6.5`); await d.main.getByText('Each side 45 + 45 + 25 + 2.5', { exact: true }).waitFor();
   await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
   const fields = d.page.getByRole('form', { name: 'Maxes' }).getByRole('spinbutton');
@@ -1001,9 +1006,10 @@ check('38 A new deadlift max moves every deadlift weight, live, and nothing else
     [['Snatch (lb)', '185'], ['Clean & Jerk (lb)', '230'], ['Back Squat (lb)', '305'], ['Front Squat (lb)', '255'], ['Conventional Deadlift (lb)', '400']]);
   await saveMaxes(d, { 'Conventional Deadlift': 415 }); // no reload from here to the new weights
   const up = { ...MAXES, deadlift: 415 }, moved = withMaxes(up).filter((r, i) => r[6] !== TARGETS[i][6]);
-  ok(moved.length > 5 && moved.every(r => r[1] === 'D'), 'the new max proves too little');
+  ok(moved.length > 5 && moved.every(r => r[1] === 'D' || (r[1] === 'C' && /Romanian/.test(r[2]))), 'the new max proves too little');
   await d.session(4, 'D'); await eq('at 415', () => d.lift(DEADLIFT), `${DEADLIFT} 3×5 @ 70% · 290 lb RPE 6.5`);
   await d.main.getByText('Each side 45 + 45 + 25 + 5 + 2.5', { exact: true }).waitFor();
+  await rdlAll(d, 415 / 400);
   await planMatches(d, up); await d.page.reload(); await planMatches(d, up);
   await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap(); await d.button('Reset to 185 / 230 / 305 / 255 / 400').tap(); await planMatches(d);
 
@@ -1013,7 +1019,7 @@ check('38 A new deadlift max moves every deadlift weight, live, and nothing else
   await box.getByLabel('Load').fill('50');
   for (const [name, want] of [['Conventional Deadlift', 'deadlift'], ['Romanian Deadlift', '%'], ['Deadlift', 'deadlift'], ['Front Squat', 'front']]) { await box.getByLabel('Lift name').fill(name); await eq(name, unit, want); }
   await box.getByLabel('Lift name').fill('Conventional Deadlift'); await eq('editor weight', () => box.getByRole('status').innerText(), 'Working weight 200 lb');
-  return `415 moved ${moved.length} of ${rows.length} deadlift rows and no other; kept after reload; reset gives 280 lb`;
+  return `415 moved ${moved.length} of ${rows.length} deadlift rows (9 Day D, 10 Day C RDL) and no other; Weeks 4–13 RDL read ${Object.values(RDL).map(x => x[1]).join(', ')} lb at 400; kept after reload; reset gives 280 lb`;
 });
 
 check('39 Day C is core, Day D is optional and only in weeks 4 to 12', async t => {
@@ -1068,12 +1074,12 @@ check('41 Weeks 5 and 10 are active deloads at 70 to 78%', async t => {
   for (const week of [5, 10]) {
     await d.week(week); const loads = [];
     for (const day of ['A', 'B', 'C']) {
-      const rows = rowsIn(await d.region(`Week ${week} Day ${day}`).innerText()).map(r => r[1]).filter(s => s.includes('@')); same(`Week ${week} Day ${day} main lifts`, rows.length, 4);
+      const all = rowsIn(await d.region(`Week ${week} Day ${day}`).innerText()), rows = all.filter(r => !/Romanian/.test(r[0])).map(r => r[1]).filter(s => s.includes('@')); same(`Week ${week} Day ${day} main lifts`, rows.length, 4); // the RDL is a light hinge at 35–37.5%
       for (const s of rows) { const [, sets, reps, pct] = s.match(/^(\d+)×(\d+) @ ([\d.]+)%/); loads.push(Number(pct)); ok(sets <= 3 && reps <= 3, `Week ${week} Day ${day} has ${s}`); }
     }
     ok(loads.every(p => p >= 70 && p <= 78), `week ${week} runs at ${loads}`);
     ok(/deload/i.test(await d.main.innerText()), `week ${week} is not called a deload`);
-    await d.session(week, 'C'); await eq('RDL', () => d.lift('Romanian deadlift (hamstrings)'), 'Romanian deadlift (hamstrings) 2×8 RPE 5.5');
+    await d.session(week, 'C'); await eq('RDL', () => d.lift('Romanian deadlift (hamstrings)'), `Romanian deadlift (hamstrings) 2×8 @ ${week === 5 ? 35 : 37.5}% · ${week === 5 ? 140 : 150} lb RPE 5.5`);
     await d.session(week, 'D'); ok(!/RPE 6\.5–7/.test(await d.main.innerText()), `week ${week} Day D asks for a harder RDL than Day C`);
     seen.push(`week ${week} ${Math.min(...loads)}–${Math.max(...loads)}%`); await d.openPlan();
   }
