@@ -10,11 +10,12 @@ const startApp = () => {
   const ZK = Object.keys(ZONES);
   const MEP_RATE = { gray: 1, blue: 2, green: 3, yellow: 4, red: 4 }; // MEPs per minute
   const STATUSES = ['scheduled', 'live', 'completed'];
-  /** What a load is measured in: a percentage of one of the four maxes, a bare percentage, or a weight. */
-  const MAXES = { snatch: 'Snatch', cj: 'Clean & Jerk', back: 'Back Squat', front: 'Front Squat' };
+  /** What a load is measured in: a percentage of one of the five maxes, a bare percentage, or a weight. */
+  const MAXES = { snatch: 'Snatch', cj: 'Clean & Jerk', back: 'Back Squat', front: 'Front Squat', deadlift: 'Conventional Deadlift' };
   const MK = Object.keys(MAXES);
   const UNITS = [...MK, '%', 'kg', 'lb'];
-  const maxFor = name => [[/front squat/i, 'front'], [/overhead squat/i, '%'], [/back squat/i, 'back'], [/snatch/i, 'snatch'], [/clean|jerk/i, 'cj']]
+  const maxFor = name => [[/front squat/i, 'front'], [/overhead squat/i, '%'], [/back squat/i, 'back'], [/snatch/i, 'snatch'],
+    [/romanian deadlift|\brdl\b/i, '%'], [/deadlift/i, 'deadlift'], [/clean|jerk/i, 'cj']]
     .find(([re]) => re.test(name))?.[1] ?? '%';
   const MEALS = [['Chicken & rice bowl', 650], ['Protein shake', 220], ['Greek yogurt', 150], ['Eggs & oats', 480],
     ['Turkey sandwich', 430], ['Salmon & potatoes', 590], ['Banana & peanut butter', 290]];
@@ -22,7 +23,7 @@ const startApp = () => {
   const NOTES = ['Felt strong, snatch bar path good', 'Jerk lockout solid', 'Missed forward, stay over the bar',
     'Legs heavy, cut a set', 'Slept badly, kept it easy', 'Knees and wrists fine'];
   const LIFTS = ['Snatch', 'Power Snatch', 'Hang Snatch', 'Snatch Pull', 'Clean & Jerk', 'Clean', 'Power Clean', 'Clean Pull',
-    'Push Jerk', 'Split Jerk', 'Push Press', 'Strict Press', 'Front Squat', 'Back Squat', 'Overhead Squat', 'Romanian Deadlift'];
+    'Push Jerk', 'Split Jerk', 'Push Press', 'Strict Press', 'Front Squat', 'Back Squat', 'Overhead Squat', 'Romanian Deadlift', 'Conventional Deadlift'];
 
   /* ---------- helpers ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -63,7 +64,7 @@ const startApp = () => {
     return {
       name: text(l.name, 80) || 'Lift', sets, reps: text(l.reps, 12) || '1', load: num(l.load, 0, 2000),
       unit: UNITS.includes(l.unit) ? l.unit : '%', zone: ZK.includes(l.zone) ? l.zone : null,
-      rpe: num(l.rpe, 1, 10), cue: text(l.cue, 600),
+      rpe: num(l.rpe, 1, 10), cue: text(l.cue, 600), missedReps: int(l.missedReps, 0, 99),
       done: Array.from({ length: sets }, (_, i) => done[i] === true),
     };
   }
@@ -75,9 +76,10 @@ const startApp = () => {
     if (status === 'live' && startedAt === null) status = 'scheduled';
     const id = text(w.id, 40) || uid();
     return {
-      id, title: text(w.title, 100) || 'Workout', date: validDay(w.date) ? w.date : planOf(id) && status !== 'completed' ? null : dayKey(), // plan sessions have no date until lifted
+      id, title: text(w.title, 100) || 'Workout', date: validDay(w.date) ? w.date : planOf(id) ? null : dayKey(), // plan sessions have no date until lifted
       duration: int(w.duration, 0, 600), lifts: Array.isArray(w.lifts) ? w.lifts.slice(0, 20).map(normLift) : [],
       notes: text(w.notes, 4000), status, startedAt, accMs: num(w.accMs, 0, 1e9) ?? 0,
+      readiness: int(w.readiness, 1, 5), pain: int(w.pain, 0, 10),
       zones: Object.fromEntries(ZK.map(z => [z, int(w.zones?.[z], 0, 600)])),
       meps: int(w.meps, 0, 9999), avgHr: int(w.avgHr, 0, 250), peakHr: int(w.peakHr, 0, 250), sample: w.sample === true,
     };
@@ -160,13 +162,13 @@ const startApp = () => {
   const zoneMin = w => sum(ZK, z => w.zones[z]);
   const zoneMeps = w => sum(ZK, z => (w.zones[z] || 0) * MEP_RATE[z]);
   const trained = w => (elapsed(w) >= 60000 ? Math.round(elapsed(w) / 60000) : zoneMin(w) || (w.status === 'completed' ? w.duration || 0 : 0));
-  /** Working weight in lb, rounded like the spreadsheet: MROUND(percent x full max, 5). */
-  const target = l => (l.load === null ? null : l.unit === 'lb' ? l.load : MAXES[l.unit] ? Math.round(l.load * S.maxes[l.unit] / 500 + 1e-9) * 5 : null);
+  /** Working weight in lb, rounded to the nearest 5 lb (halves up). */
+  const target = l => (l.load === null ? null : l.unit === 'lb' ? l.load : MAXES[l.unit] ? Math.floor(l.load * S.maxes[l.unit] / 500 + 0.5 + 1e-9) * 5 : null);
   const weight = l => (target(l) !== null ? `${target(l)} lb` : l.unit === 'kg' && l.load !== null ? `${l.load} kg` : '');
   const percent = l => (l.load === null || l.unit === 'kg' || l.unit === 'lb' ? '' : ` @ ${l.load}%`);
   const rx = l => `${esc(`${l.sets}×${l.reps}${percent(l)}`)}${weight(l) ? ` · <b>${weight(l)}</b>` : ''}`;
-  /** Ramp rows carry one weight per set in their cue, such as "70%x3, 80%x2". */
-  const ramp = l => (l.cue.match(/\d+%x\d+/g) || []).map(m => { const [load, reps] = m.split('%x'); return `${weight({ ...l, load: Number(load) })} ×${reps}`; }).join(', ');
+  /** Ramp rows carry one weight per set in their cue, such as "70%x3, 80%x2" or "70%×3". */
+  const ramp = l => (l.cue.match(/\d+%[x×]\d+/g) || []).map(m => { const [load, reps] = m.split(/%[x×]/); return `${weight({ ...l, load: Number(load) })} ×${reps}`; }).join(', ');
   function perSide(l) {
     const lb = target(l);
     if (ramp(l) || !MAXES[l.unit] || lb === null || lb < 45) return '';
@@ -179,13 +181,18 @@ const startApp = () => {
   const effortText = l => [l.rpe !== null && `RPE ${l.rpe}`, l.zone && `${ZONES[l.zone][0]} zone, ${ZONES[l.zone][1]} max HR`].filter(Boolean).join(', ');
 
   const undone = w => w.status !== 'completed';
-  /** The furthest week with a finished session is the current one. Dates in the plan are only suggestions. */
+  const isCore = p => p && p.day !== 'D' && !p.optional;
+  const coreSessions = () => planSessions().filter(w => isCore(planOf(w.id)));
+  /** Next core A/B/C session. Optional Day D never advances the rotation. */
   function nextPlanSession() {
-    const list = planSessions(), week = Math.max(...list.filter(w => !undone(w)).map(w => planOf(w.id).week));
+    const list = coreSessions(), done = list.filter(w => !undone(w));
+    const week = done.length ? Math.max(...done.map(w => planOf(w.id).week)) : 0;
     const at = test => list.find(w => undone(w) && test(planOf(w.id).week));
     return at(n => n === week) ?? at(n => n > week) ?? null;
   }
   const currentWeek = () => planOf(nextPlanSession()?.id)?.week ?? PLAN.weeks.length;
+  const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date || ''));
+  const optionalTag = p => p?.optional ? '<span class="tag">Optional</span>' : '';
   function todayWorkout() {
     const t = dayKey(), picked = byId(S.todayId), open = all().filter(undone), live = open.find(w => w.status === 'live');
     if (live) return live;
@@ -271,7 +278,7 @@ const startApp = () => {
       <div class="progress" role="progressbar" aria-label="Sets completed" aria-valuemin="0" aria-valuemax="${c.total}" aria-valuenow="${c.done}">
         ${w.lifts.map(l => `<div class="grp z-${effort(l)}" style="flex:${l.sets}">${l.done.map(d => `<i class="${d ? 'on' : ''}"></i>`).join('')}</div>`).join('')}
       </div>
-      ${plan ? `<p class="warmup">${esc(plan.warmup)}</p>` : ''}
+      ${plan ? (full ? warmupBox(plan) : `<p class="warmup">${esc(plan.warmup)}</p>`) : ''}
       <div>${w.lifts.map((l, i) => (extras && l.load === null && !showExtras ? '' : `<div class="lift z-${effort(l)}">
         <h3>${esc(l.name)}</h3>
         <div class="lift-top"><span class="rx num">${rx(l)}</span>${effortText(l) ? `<span class="zone">${effortText(l)}</span>` : ''}</div>
@@ -280,9 +287,30 @@ const startApp = () => {
         <div class="plates">${l.done.map((d, j) => `<button class="plate num ${popped === `${w.id}-${i}-${j}` ? 'pop' : ''}" role="checkbox" aria-checked="${d}"
           aria-label="${esc(l.name)} set ${j + 1}" data-act="set" data-i="${i}" data-j="${j}" data-fk="set-${i}-${j}">${d ? TICK : j + 1}</button>`).join('')}
           ${l.sets > 1 ? `<button class="all" data-act="all" data-i="${i}" data-fk="all-${i}" aria-label="${l.done.every(Boolean) ? 'Clear' : 'Check'} all ${esc(l.name)} sets">${l.done.every(Boolean) ? 'Clear' : 'All'}</button>` : ''}
-        </div></div>`)).join('') || '<p class="muted" style="padding:14px 0">No lifts yet. Tap Edit to add some.</p>'}</div>
+        </div>
+        ${full ? `<label class="field missed"><span>Missed reps</span><input type="number" inputmode="numeric" min="0" max="99" data-f="missedReps" data-i="${i}" value="${l.missedReps ?? ''}" placeholder="Optional"></label>` : ''}
+        </div>`)).join('') || '<p class="muted" style="padding:14px 0">No lifts yet. Tap Edit to add some.</p>'}</div>
       ${extras ? `<button class="btn wide" data-act="extras" data-fk="extras" aria-expanded="${showExtras}">${showExtras ? 'Hide' : 'Show'} accessory work (${extras})</button>` : ''}
     </div>`;
+  }
+
+  function warmupBox(plan) {
+    const wu = PLAN.warmups, t = wu?.templates?.[plan.warmupCode];
+    const code = plan.warmupCode, primer = ['WU-A', 'WU-B', 'WU-C', 'WU-T'].includes(code);
+    const steps = t?.steps || [], complex = steps.some(s => /barbell complex/i.test(s.segment || ''));
+    const pape = ['WU-A', 'WU-B', 'WU-C', 'WU-T'].includes(code);
+    return `<details class="warmup-box">
+      <summary>${esc(plan.warmup)}</summary>
+      <div class="warmup-body" role="region" aria-label="Warm-up">
+        ${wu?.intro ? `<p>${esc(wu.intro)}</p>` : ''}
+        ${primer && wu?.primer ? `<p>${esc(wu.primer)}</p>` : ''}
+        ${t?.title ? `<h3>${esc(t.title)}</h3>` : ''}
+        ${steps.length ? `<ol class="warmup-steps">${steps.map(s => `<li><span class="wu-ex">${esc(s.exercise)}</span> · ${esc(s.dose)}<span class="hint">${esc(s.segment)}${s.cue ? ` — ${esc(s.cue)}` : ''}</span></li>`).join('')}</ol>` : ''}
+        ${complex && wu?.trimTip ? `<p class="hint">${esc(wu.trimTip)}</p>` : ''}
+        ${pape && wu?.pape ? `<ul class="pape">${wu.pape.map(p => `<li><b>${esc(p.when)}</b> ${esc(p.steps)}</li>`).join('')}</ul>` : ''}
+        ${t?.note ? `<p class="hint">${esc(t.note)}</p>` : ''}
+      </div>
+    </details>`;
   }
 
   const meter = (label, v, goal, unit, cls = '') => `<div class="meter ${cls}"><span>${label}</span>
@@ -307,7 +335,7 @@ const startApp = () => {
       <a class="icon-btn" href="#/settings" aria-label="Settings and backup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></a></header>
     ${finished.length ? `<section class="card list" aria-label="Done today">${finished.map(x => `<a class="item done-row" href="#/workout/${encodeURIComponent(x.id)}">${TICK}<span class="body title">${esc(x.title)} done</span><span class="muted">Log effort</span>${CHEV}</a>`).join('')}</section>` : ''}
     ${w ? `<section class="card" aria-label="Today's workout">
-      <a class="hero-head" href="#/workout/${encodeURIComponent(w.id)}"><h2>${esc(w.title)}</h2>${CHEV}</a>
+      <a class="hero-head" href="#/workout/${encodeURIComponent(w.id)}"><h2>${esc(w.title)}</h2>${optionalTag(plan)}${CHEV}</a>
       <p class="meta">${[plan && PLAN.weeks[plan.week - 1].block, w.duration && `${w.duration} min planned`, plural(w.lifts.length, plan ? 'exercise' : 'lift'), w.date && w.date < t && w.status === 'live' && `started ${fmtDate(w.date)}`].filter(Boolean).join(', ')}</p>
       ${sessionBlock(w)}
       <div class="row" style="margin-top:6px"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
@@ -327,18 +355,19 @@ const startApp = () => {
   function workoutItem(w) {
     const c = setCount(w), late = w.status === 'scheduled' && w.date && w.date < dayKey() && !planOf(w.id);
     const tag = { live: 'Live', completed: `${c.done}/${c.total}`, scheduled: late ? 'Missed' : w === todayWorkout() ? 'Next' : '' }[w.status];
-    const day = w.date && !(planOf(w.id) && undone(w)) ? `<span>${fmtDate(w.date, { weekday: 'short' })}</span><b class="num">${fromKey(w.date).getDate()}</b><span>${fmtDate(w.date, { month: 'short' })}</span>`
-      : `<span>Day</span><b>${planOf(w.id).day}</b>`;
-    const lifts = planOf(w.id) ? w.lifts.filter(l => l.load !== null) : w.lifts;
+    const plan = planOf(w.id);
+    const day = w.date && !(plan && undone(w)) ? `<span>${fmtDate(w.date, { weekday: 'short' })}</span><b class="num">${fromKey(w.date).getDate()}</b><span>${fmtDate(w.date, { month: 'short' })}</span>`
+      : plan ? `<span>Day</span><b>${plan.day}</b>` : '';
+    const lifts = plan ? w.lifts.filter(l => l.load !== null) : w.lifts;
     return `<a class="item" href="${link(w)}"><div class="day">${day}</div>
       <div class="body"><div class="title">${esc(w.title)}</div>${lifts.map(l => `<div class="sub"><span>${esc(l.name.replace(/ \(.*\)/, ''))}</span><b class="num">${weight(l) || esc(`${l.sets}×${l.reps}${percent(l)}`)}</b></div>`).join('')}</div>
-      ${tag ? `<span class="tag num ${w.status}">${tag}</span>` : ''}${CHEV}</a>`;
+      ${optionalTag(plan)}${tag ? `<span class="tag num ${w.status}">${tag}</span>` : ''}${CHEV}</a>`;
   }
   function viewWorkouts() {
     const t = dayKey(), monday = addDays(t, -((fromKey(t).getDay() + 6) % 7)), sunday = addDays(monday, 6), current = currentWeek();
     const week = all().filter(w => w.date >= monday && w.date <= sunday);
     const own = S.workouts.filter(w => !planOf(w.id)).sort((a, b) => a.date.localeCompare(b.date));
-    const recent = [...own.filter(w => w.date < t), ...planSessions().filter(w => !undone(w))].sort((a, b) => b.date.localeCompare(a.date));
+    const recent = [...own.filter(w => w.date && w.date < t), ...planSessions().filter(w => !undone(w))].sort(byDateDesc);
     const group = (title, l) => (l.length ? `<h2 class="section">${title}</h2><section class="card list">${l.map(workoutItem).join('')}</section>` : '');
     return `<header class="top"><h1>Workouts</h1></header>
     <section class="card"><p class="label" style="margin-bottom:8px">This week, ${fmtDate(monday, { month: 'short', day: 'numeric' })} to ${fmtDate(sunday, { month: 'short', day: 'numeric' })}</p>
@@ -355,17 +384,21 @@ const startApp = () => {
 
   function viewPlan(arg) {
     const current = currentWeek(), n = int(arg, 1, PLAN.weeks.length) ?? current, info = PLAN.weeks[n - 1], hero = todayWorkout();
-    const sessions = k => planSessions().filter(w => planOf(w.id).week === k), left = k => sessions(k).filter(undone).length;
+    const sessions = k => planSessions().filter(w => planOf(w.id).week === k);
+    const left = k => sessions(k).filter(w => isCore(planOf(w.id)) && undone(w)).length;
     const state = k => (!left(k) ? 'completed' : k === current ? 'current' : left(k) < 3 ? 'part done' : 'to do');
+    const doneTag = w => !undone(w) ? (w.date ? `Completed ${fmtDate(w.date, { month: 'short', day: 'numeric' })}` : 'Completed')
+      : w.status === 'live' ? 'Live' : w === hero ? "Today's workout" : '';
     return `<header class="top"><a class="back" href="#/workouts">${BACK}Workouts</a><a class="btn" href="#/settings">Maxes</a></header>
     <nav class="weeks" aria-label="Plan weeks">${PLAN.weeks.map(({ week: k }) => `<a class="num ${state(k).replace(' ', '-')}" href="#/plan/${k}" aria-label="Week ${k}, ${PLAN.weeks[k - 1].block}, ${state(k)}" ${k === n ? 'aria-current="page"' : ''}>${k}${left(k) ? '' : TICK}</a>`).join('')}</nav>
     <div class="top" style="align-items:baseline"><h1>Week ${n}</h1><span class="muted">${3 - left(n)} of 3 done</span></div>
-    <p class="meta">${esc(info.block)}, ${esc(info.intensity)}${info.start && left(n) ? `, planned from ${fmtDate(info.start, { month: 'short', day: 'numeric' })}` : ''}<br>${esc(info.focus)}</p>
-    ${sessions(n).map(w => `<section class="card" aria-label="${esc(w.title)}">
-      <a class="hero-head" href="${link(w)}"><h2 style="font-size:20px">Day ${planOf(w.id).day}</h2><span class="tag ${w.status}">${undone(w) ? w.status === 'live' ? 'Live' : w === hero ? "Today's workout" : '' : `Completed ${fmtDate(w.date, { month: 'short', day: 'numeric' })}`}</span>${CHEV}</a>
-      <p class="warmup">${esc(planOf(w.id).warmup)}</p>
+    <p class="meta">${esc(info.block)}, ${esc(info.intensity)}<br>${esc(info.focus)}</p>
+    ${PLAN.notes?.rotation ? `<p class="hint rotation">${esc(PLAN.notes.rotation)}</p>` : ''}
+    ${sessions(n).map(w => { const p = planOf(w.id); return `<section class="card" aria-label="${esc(w.title)}">
+      <a class="hero-head" href="${link(w)}"><h2 style="font-size:20px">Day ${p.day}</h2>${optionalTag(p)}<span class="tag ${w.status}">${doneTag(w)}</span>${CHEV}</a>
+      <p class="warmup">${esc(p.warmup)}</p>
       <ul class="rows">${w.lifts.map(l => `<li class="${l.load === null ? 'light' : ''}"><span class="name">${esc(l.name)}</span><span class="rx num">${rx(l)}</span>${ramp(l) ? `<span class="hint num">${ramp(l)}</span>` : ''}</li>`).join('')}</ul>
-      ${undone(w) && w !== hero ? `<button class="btn wide" data-act="make-today" data-id="${esc(w.id)}">Set as today's workout</button>` : ''}</section>`).join('')}
+      ${undone(w) && w !== hero ? `<button class="btn wide" data-act="make-today" data-id="${esc(w.id)}">Set as today's workout</button>` : ''}</section>`; }).join('')}
     <p class="hint" style="padding:0 4px">Weights are a percentage of your full max, rounded to the nearest 5 lb.</p>`;
   }
 
@@ -387,10 +420,13 @@ const startApp = () => {
     const back = isToday ? ['#/today', 'Today'] : plan ? [`#/plan/${plan.week}`, `Week ${plan.week}`] : ['#/workouts', 'Workouts'];
     return `<header class="top"><a class="back" href="${back[0]}">${BACK}${back[1]}</a>
       <button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button></header>
-    <section class="card"><h1 style="font-size:25px;line-height:1.15;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere">${esc(w.title)}</h1>
+    <section class="card" data-detail="${esc(w.id)}"><h1 style="font-size:25px;line-height:1.15;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere">${esc(w.title)}</h1>
+      ${optionalTag(plan)}
       <p class="meta">${[plan && PLAN.weeks[plan.week - 1].block, w.date && fmtDate(w.date, { weekday: 'long', month: 'long', day: 'numeric' }), w.duration && `${w.duration} min planned`].filter(Boolean).join(', ')}</p>
       ${plan ? `<p class="hint" style="margin-bottom:14px">${esc(plan.brief)}</p>` : ''}${sessionBlock(w, true)}
       ${w.accMs && w.status !== 'live' ? `<button class="btn wide" data-act="reset-timer" data-id="${esc(w.id)}">Reset timer</button>` : ''}</section>
+    <section class="card" data-detail="${esc(w.id)}"><div class="g2">${numField('Readiness (1–5)', 'readiness', w.readiness)}${numField('Pain (0–10)', 'pain', w.pain)}</div>
+      <p class="caution" id="pain-caution" ${w.pain >= 4 ? '' : 'hidden'}>Pain is 4 or higher. This is informational only. Consider swapping the lift, or consulting a clinician if pain is sharp, numb, or doesn't clear after warmup.</p></section>
     <section class="card" data-detail="${esc(w.id)}"><div id="zonebar">${zoneBar(w)}</div>
       <div class="zones">${ZK.map(z => `<label class="z-${z}">${ZONES[z][0]}<input class="num" type="number" inputmode="numeric" min="0" data-f="z-${z}" value="${w.zones[z] ?? ''}" placeholder="0" aria-label="${ZONES[z][0]} zone minutes"></label>`).join('')}</div>
       <div class="g3" style="margin:14px 0 10px">${numField('MEPs', 'meps', w.meps)}${numField('Avg HR', 'avgHr', w.avgHr, 'bpm')}${numField('Peak HR', 'peakHr', w.peakHr, 'bpm')}</div>
@@ -557,7 +593,8 @@ const startApp = () => {
     const title = d.title.trim() || lifts.slice(0, 2).map(l => l.name.trim()).join(' + ');
     // The session may have moved on while the sheet was open, so only take the edited fields.
     const old = editing.id && byId(editing.id);
-    const edited = { title, date: d.date, duration: d.duration, notes: d.notes, lifts, sample: false };
+    const kept = lifts.map((l, i) => ({ ...l, missedReps: old?.lifts[i]?.missedReps ?? l.missedReps }));
+    const edited = { title, date: d.date, duration: d.duration, notes: d.notes, lifts: kept, sample: false };
     const w = normWorkout(old ? { ...old, ...edited } : edited);
     if (old) S.workouts[S.workouts.indexOf(own(old.id))] = w;
     else {
@@ -741,9 +778,15 @@ const startApp = () => {
       if (!w) return;
       if (d.f.startsWith('z-')) w.zones[d.f.slice(2)] = int(el.value, 0, 600);
       else if (d.f === 'notes') w.notes = el.value;
+      else if (d.f === 'readiness') w.readiness = int(el.value, 1, 5);
+      else if (d.f === 'pain') {
+        w.pain = int(el.value, 0, 10);
+        const caution = $('#pain-caution');
+        if (caution) caution.hidden = !(w.pain >= 4);
+      } else if (d.f === 'missedReps') w.lifts[d.i].missedReps = int(el.value, 0, 99);
       else w[d.f] = int(el.value, 0, d.f === 'meps' ? 9999 : 250);
       save();
-      if (d.f !== 'notes') { $('#zonebar').innerHTML = zoneBar(w); $('#mephint').innerHTML = mepHint(w); }
+      if (!['notes', 'readiness', 'pain', 'missedReps'].includes(d.f)) { $('#zonebar').innerHTML = zoneBar(w); $('#mephint').innerHTML = mepHint(w); }
     } else if (el.closest('[data-goals]')) {
       const v = int(el.value, 1, d.f === 'min' ? 1440 : 20000);
       if (v !== null) { S.goals[d.f] = v; save(); }

@@ -10,9 +10,16 @@ Personal Olympic lifting tracker for iPhone Safari. It is a static site with no 
 
 ## Plan and weights
 
-`docs/plan.js` holds the 14-week plan. `scripts/make-plan.py` generates it from `reference/`, which is private and not committed. The app works out each weight as the percentage of the full max, rounded to the nearest 5 lb. The maxes are editable in Settings.
+`docs/plan.js` holds the 14-week plan (5 maxes, 51 sessions, warmup templates). `scripts/make-plan.py` regenerates it from a sanitized bundle; the private spreadsheet stays out of this public repo. The app works out each weight as the percentage of the full max, rounded to the nearest 5 lb. The maxes are editable in Settings.
 
-`scripts/plan-targets.json` holds the spreadsheet's own 169 weights, and `npm run verify` compares every one with the screen.
+```
+python3 scripts/make-plan.py \
+  --bundle path/to/plan-bundle-sanitized.json \
+  --targets path/to/plan-targets-sanitized.json \
+  --warmups path/to/warmups-sanitized.json
+```
+
+`scripts/plan-targets.json` holds the spreadsheet's own 175 weights, and `npm run verify` compares every one with the screen.
 
 ## Data
 

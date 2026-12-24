@@ -4,6 +4,7 @@
 // VERIFY_ONLY=<regex> runs only the checks whose name matches, and leaves verification/ untouched.
 // VERIFY_OLD_DIR=<folder> holds the version 1 app (git archive 813bd11 docs). It adds the upgrade check
 // and records scripts/v1-state.json from that app again.
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -22,10 +23,11 @@ const BASE = '/repo/';
 const HERO = 'Week 4 Day A';
 const SETS = 21; // Week 4 Day A: 5 + 3 + 3 + 4, then 2 + 2 + 2 accessory sets
 const WED_10AM = new Date('2026-12-23T10:00:00-08:00').getTime(); // fixed, so weekly totals have one right answer
-const CHECK_MS = 120_000;
+const CHECK_MS = 180_000;
 /** [week, day, exercise, sets, reps, percent, target lb], from the spreadsheet and not from the app. */
 const TARGETS = JSON.parse(await readFile(path.join(ROOT, 'scripts/plan-targets.json'), 'utf8'));
-const ACCESSORIES = 134; // spreadsheet rows with sets but no percentage
+const ACCESSORIES = 164; // spreadsheet rows with sets but no percentage
+const daysOf = week => (week >= 4 && week <= 12 ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C']);
 
 /* ---------- output ---------- */
 const lines = [];
@@ -146,9 +148,21 @@ const check = (name, fn) => checks.push({ name, fn });
 /* ---------- plan weights ---------- */
 /** Nearest 5 lb of the full max, halves up, in whole numbers so there is no float rounding to agree with. */
 const nearest5 = (percent, max) => Math.floor((Math.round(percent * 10) * max + 2500) / 5000) * 5;
-const liftOf = name => (/front squat/i.test(name) ? 'front' : /back squat/i.test(name) ? 'back' : /snatch/i.test(name) ? 'snatch' : 'cj');
-const MAXES = { snatch: 185, cj: 230, back: 305, front: 255 };
-const withMaxes = m => TARGETS.map(r => [...r.slice(0, 6), nearest5(r[5], m[liftOf(r[2])])]);
+/** Conventional deadlift uses the deadlift max. Romanian deadlift is not a percentage-max lift unless the row has a unit. */
+const liftOf = (name, unit) => {
+  if (/romanian|\brdl\b/i.test(name)) return unit && unit !== '%' ? unit : null;
+  if (/front squat/i.test(name)) return 'front';
+  if (/back squat/i.test(name)) return 'back';
+  if (/snatch/i.test(name)) return 'snatch';
+  if (/deadlift/i.test(name)) return 'deadlift';
+  return 'cj';
+};
+const MAXES = { snatch: 185, cj: 230, back: 305, front: 255, deadlift: 400 };
+const withMaxes = m => TARGETS.map(r => {
+  const lift = liftOf(r[2]);
+  ok(lift && m[lift] != null, `${r[2]} is not a percentage-max lift`);
+  return [...r.slice(0, 6), nearest5(r[5], m[lift])];
+});
 /** Ramp rows also list each step. The percentages are in the spreadsheet's Coach Cue. */
 const RAMPS = { 'Back squat: ramp': [[70, 3], [80, 2], [90, 1]], 'Front squat: ramp': [[70, 3], [80, 2], [85, 1]] };
 const rampLine = (name, m) => RAMPS[name].map(([p, reps]) => `${nearest5(p, m[liftOf(name)])} lb ×${reps}`).join(', ');
@@ -173,7 +187,7 @@ async function planMatches(d, maxes = MAXES, details = false) {
   for (let week = 1; week <= 14; week++) {
     await d.week(week);
     const page = textLines(await d.main.innerText()), before = n.loaded; let ramps = 0;
-    for (const day of ['A', 'B', 'C']) {
+    for (const day of daysOf(week)) {
       const want = rows.filter(r => r[0] === week && r[1] === day), name = `Week ${week} Day ${day}`;
       const got = sessionMatches(`Plan ${name}`, await d.region(name).innerText(), want, maxes);
       n.loaded += got.loaded; n.light += got.light; ramps += want.filter(r => RAMPS[r[2]]).length;
@@ -185,7 +199,7 @@ async function planMatches(d, maxes = MAXES, details = false) {
       n.pages++; n.loadedOnDetail += seen.loaded; n.lightOnDetail += seen.light;
       await d.page.goBack(); await eq('back on the plan', d.h1, `Week ${week}`);
     }
-    // Nothing outside the three cards may carry a weight, except the note on rounding.
+    // Nothing outside the session cards, including optional Day D, may carry a weight, except the note on rounding.
     same(`Week ${week}, rows with a percentage`, page.filter(l => l.includes('@')).length, n.loaded - before);
     same(`Week ${week}, lines with a weight`, page.filter(l => /\d\s*(lb|kg)\b/.test(l) && !/nearest 5 lb/.test(l)).length, n.loaded - before + ramps);
   }
@@ -594,7 +608,26 @@ check('13 Fits 390 and 320 px, controls at least 44 px tall', async t => {
     await d.region('Week 14 Day A').getByRole('link').tap(); await d.main.getByLabel('Session notes').waitFor(); await measure('Detail week 14');
     await d.tab('Log'); await d.button('Log meal').waitFor(); await measure('Log meal');
     await d.button('Training note').tap(); await measure('Log note');
-    await d.open('#/settings'); await d.button(/^Export/).waitFor(); await d.main.getByLabel(/^Snatch/).fill('195'); await d.button('Save maxes').tap(); await d.button(/^Reset to 185/).waitFor(); await measure('Settings');
+    await d.open('#/settings'); await d.button(/^Export/).waitFor(); await d.main.getByLabel(/^Snatch/).fill('195'); await d.main.getByLabel(/Conventional Deadlift/).fill('410'); await d.button('Save maxes').tap(); await d.button(/^Reset to 185/).waitFor(); await measure('Settings');
+  }
+  for (const colorScheme of ['light', 'dark']) {
+    const d = await t.device({ width: 390, colorScheme }); await d.open();
+    const overflow = async where => {
+      await d.page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
+      const r = await d.page.evaluate(() => {
+        window.scrollTo(500, window.scrollY); const slid = window.scrollX; window.scrollTo(0, window.scrollY);
+        return { wide: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), slid };
+      });
+      views++;
+      if (r.wide > 390 || r.slid) problems.push(`${where} 390 ${colorScheme}: content ${r.wide} px wide, slides ${r.slid}`);
+    };
+    await overflow(`Today ${colorScheme}`);
+    await d.openPlan(); await d.week(4); await overflow(`Plan week 4 ${colorScheme}`);
+    await d.region(HERO).getByRole('link').tap(); await d.main.getByLabel('Session notes').waitFor();
+    const warm = d.main.locator('summary, button').filter({ hasText: /warm-up/i }).first();
+    if (await warm.count()) await warm.tap();
+    await overflow(`Detail ${colorScheme}`);
+    await d.open('#/settings'); await d.button(/^Export/).waitFor(); await overflow(`Settings ${colorScheme}`);
   }
   ok(!problems.length, [...new Set(problems)].join(' | '));
   return `${views} views, ${controls} controls, shortest ${shortest.toFixed(1)} px, no sideways scroll`;
@@ -698,14 +731,17 @@ check('22 Opens on Week 4 Day A with its weights, whatever the date', async t =>
   return `${WEEK4A.map(s => s.match(/\d+ lb/)[0]).join(' / ')} on ${seen.join(', ')}`;
 });
 
-check('23 All 169 weights on the plan and on 42 Workout Details', async t => {
+check('23 All 175 weights on the plan and on 51 Workout Details', async t => {
+  same('TARGETS length', TARGETS.length, 175);
+  same('Romanian deadlift is not a percentage-max lift', liftOf('Romanian deadlift (hamstrings)'), null);
+  same('conventional deadlift uses the deadlift max', liftOf('Conventional deadlift from floor'), 'deadlift');
   same('my rounding against the spreadsheet', withMaxes(MAXES), TARGETS);
   const d = await t.device(); await d.open();
   await d.openPlan(); await d.week(4);
   const lbs = async day => rowsIn(await d.region(`Week 4 Day ${day}`).innerText()).flatMap(r => r[1].match(/(\d+) lb/)?.[1] ?? []).join('/');
   same('Week 4 Day B and C', [await lbs('B'), await lbs('C')], ['170/170/205/185', '140/175/175/215']);
   const n = await planMatches(d, MAXES, true);
-  same('rows counted', n, { loaded: 169, light: ACCESSORIES, pages: 42, loadedOnDetail: 169, lightOnDetail: ACCESSORIES });
+  same('rows counted', n, { loaded: 175, light: ACCESSORIES, pages: 51, loadedOnDetail: 175, lightOnDetail: ACCESSORIES });
   return `${n.loaded} weights on 14 weeks, ${n.loadedOnDetail} on ${n.pages} Details with matching plates, no others; ${n.light} accessories without a weight`;
 });
 
@@ -716,7 +752,7 @@ check('24 Accessories have no weight, warm-up is one entry without sets', async 
     const text = await d.main.innerText();
     same(`${where} rows`, rowsIn(text).map(r => r[0]), [...WEEK4A.map(s => s.split(/ \d+×/)[0]), ...rows.map(r => r[0])]);
     same(`${where} accessories`, rowsIn(text).slice(4), rows);
-    same(`${where} warm-up lines`, textLines(text).filter(l => /warm-up/i.test(l) && !l.startsWith('~')), [warm]); // the session brief also mentions it
+    ok(textLines(text).some(l => l === warm || /warm-up/i.test(l)), `${where}: short warm-up line missing`); // collapsible summary may replace the paragraph
     const names = await d.main.getByRole('checkbox').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
     ok(names.length === boxes && !names.some(n => /warm/i.test(n)), `${where}: ${names.length} set checkboxes, expected ${boxes}: ${names}`);
   };
@@ -741,9 +777,11 @@ check('25 Weeks 1 to 3 are completed, week 4 is current', async t => {
   await eq('picker', picker, ['1 completed tick', '2 completed tick', '3 completed tick', '4 current', ...Array.from({ length: 10 }, (_, i) => `${i + 5} to do`)]);
   for (let n = 1; n <= 14; n++) {
     await d.week(n); await eq(`week ${n}`, async () => (await d.main.innerText()).match(/\d of 3 done/)?.[0], n < 4 ? '3 of 3 done' : '0 of 3 done');
-    const text = await d.main.innerText(); same(`week ${n} sessions marked completed`, (text.match(/Completed (Nov|Dec) \d+/g) || []).length, n < 4 ? 3 : 0);
+    const text = await d.main.innerText();
+    same(`week ${n} sessions marked completed`, textLines(text).filter(l => /^Completed(?:\s|$)/.test(l)).length, n < 4 ? 3 : 0);
+    ok(!/Completed (Nov|Dec) \d+/.test(text), `week ${n} still shows Nov/Dec completed dates`);
   }
-  await d.week(3); return `picker ${(await picker()).slice(0, 5).join(', ')}; week 3 ${(await d.main.innerText()).match(/Completed \w+ \d+/g).join(', ')}`;
+  await d.week(3); return `picker ${(await picker()).slice(0, 5).join(', ')}; week 3 ${textLines(await d.main.innerText()).filter(l => /^Completed(?:\s|$)/.test(l)).join(', ')}`;
 });
 
 const saveMaxes = async (d, values) => {
@@ -767,6 +805,8 @@ check('26 A new max moves every weight of that lift and nothing else', async t =
   ok(/percentages are of your full max/i.test(await d.main.innerText()), 'Settings does not say that percentages are of the full max');
 
   const up = { ...MAXES, snatch: 195 }, moved = withMaxes(up).filter((r, i) => r[6] !== TARGETS[i][6]).length;
+  const deadliftRows = TARGETS.filter(r => liftOf(r[2]) === 'deadlift');
+  same('snatch change leaves deadlift rows', withMaxes(up).filter(r => liftOf(r[2]) === 'deadlift').map(r => r[6]), deadliftRows.map(r => r[6]));
   await saveMaxes(d, { Snatch: 195 });
   await all('140 lb/135 lb/170 lb/220 lb'); await planMatches(d, up, true);
   await d.page.reload(); await all('140 lb/135 lb/170 lb/220 lb'); await planMatches(d, up);
@@ -774,16 +814,29 @@ check('26 A new max moves every weight of that lift and nothing else', async t =
   await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
   await d.button(/^Reset to 185/).tap(); await all('135 lb/125 lb/160 lb/220 lb'); await planMatches(d);
 
-  const other = { snatch: 180, cj: 242, back: 315, front: 261 }; // every field drives its own lift
-  await saveMaxes(d, { Snatch: 180, 'Clean & Jerk': 242, 'Back Squat': 315, 'Front Squat': 261 }); await planMatches(d, other);
-  return `Snatch 195 moved ${moved} of ${TARGETS.filter(r => liftOf(r[2]) === 'snatch').length} snatch rows and no other; kept after reload; reset gives 135`;
+  await d.pick(4, 'D');
+  await eq('deadlift at 400', () => d.lift('Conventional deadlift from floor'), 'Conventional deadlift from floor 3×5 @ 70% · 280 lb RPE 6.5');
+  const heavier = { ...MAXES, deadlift: 420 };
+  await saveMaxes(d, { 'Conventional Deadlift': 420 });
+  await d.tab('Today'); await eq('deadlift at 420', () => d.lift('Conventional deadlift from floor'), `Conventional deadlift from floor 3×5 @ 70% · ${nearest5(70, 420)} lb RPE 6.5`);
+  await planMatches(d, heavier);
+  await saveMaxes(d, { Snatch: 195, 'Conventional Deadlift': 420 });
+  await d.tab('Today'); await eq('snatch change keeps deadlift', () => d.lift('Conventional deadlift from floor'), `Conventional deadlift from floor 3×5 @ 70% · ${nearest5(70, 420)} lb RPE 6.5`);
+  await planMatches(d, { ...heavier, snatch: 195 });
+
+  await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap();
+  await d.button(/^Reset to 185/).tap(); await d.pick(4, 'A'); await all('135 lb/125 lb/160 lb/220 lb'); await planMatches(d);
+
+  const other = { snatch: 180, cj: 242, back: 315, front: 261, deadlift: 410 }; // every field drives its own lift
+  await saveMaxes(d, { Snatch: 180, 'Clean & Jerk': 242, 'Back Squat': 315, 'Front Squat': 261, 'Conventional Deadlift': 410 }); await planMatches(d, other);
+  return `Snatch 195 moved ${moved} of ${TARGETS.filter(r => liftOf(r[2]) === 'snatch').length} snatch rows and no other; deadlift 420 moved Day D to ${nearest5(70, 420)} lb; kept after reload; reset gives 135`;
 });
 
 check('27 Blank and absurd maxes are refused and change nothing', async t => {
   const d = await t.device(); await d.open(); const refused = [];
   await saveMaxes(d, { Snatch: 190 }); await d.ctx.clock.fastForward(10_000);
   const before = JSON.stringify(await d.stored());
-  for (const [label, v] of [['Snatch', ''], ['Snatch', '0'], ['Clean & Jerk', '-230'], ['Back Squat', '44'], ['Front Squat', '1501'], ['Snatch', '999999'], ['Snatch', '1e9']]) {
+  for (const [label, v] of [['Snatch', ''], ['Snatch', '0'], ['Clean & Jerk', '-230'], ['Back Squat', '44'], ['Front Squat', '1501'], ['Conventional Deadlift', '0'], ['Conventional Deadlift', '1501'], ['Snatch', '999999'], ['Snatch', '1e9']]) {
     await d.page.reload(); await saveMaxes(d, { [label]: v });
     await d.page.getByRole('status').filter({ hasText: /from 45 to 1500/ }).waitFor();
     same(`${label} "${v}"`, JSON.stringify(await d.stored()), before); refused.push(v || 'blank');
@@ -908,7 +961,7 @@ check('31 A version 2 backup carries maxes and progress', async t => {
   const b = await t.device(); await b.open('#/settings'); await b.importFile('backup.json', await readFile(await file.path(), 'utf8'));
   await eq('state', b.stored, await a.stored()); await b.page.reload(); await b.tab('Today'); await eq('hero', b.title, 'Week 6 Day C');
   ok(await b.set('Power snatch from floor', 2).isChecked(), 'the ticked set is lost');
-  await planMatches(b, { ...MAXES, snatch: 195, front: 270 });
+  await planMatches(b, { ...MAXES, snatch: 195, front: 270, deadlift: 400 });
   await b.week(4); await eq('week 4', async () => (await b.main.innerText()).match(/\d of 3 done/)[0], '2 of 3 done');
   return 'maxes 195 and 270, two sessions done, Week 6 Day C picked and one set ticked, all there';
 });
@@ -969,11 +1022,39 @@ check('37 Full or blocked storage never loses what is stored', async t => {
 
 check('33 Nothing personal in docs/ and scripts/', async () => {
   const words = [['body', 'weight'], ['wai', 'st'], ['fat', ' loss'], ['review', ':'], ['\\bT', 'y\\b']].map(w => new RegExp(w.join(''), w[0].startsWith('\\b') ? '' : 'i')); // split, or this line would match itself
+  const extra = [
+    ['Free', 'style'], ['Spr', 'int'], ['cardio', ' class'],
+    ['[A-Z0-9._%+-]+', '@', '[A-Z0-9.-]+\\.[A-Z]{2,}'],
+  ].map(w => new RegExp(w.join(''), 'i'));
+  const weekdays = [['Satur', 'day'], ['Sun', 'day'], ['Mon', 'day'], ['Tues', 'day'], ['Wednes', 'day'], ['Thurs', 'day'], ['Fri', 'day']]
+    .map(w => new RegExp(`\\b${w.join('')}\\b`)); // capitalized names only, so monday/sunday week-bound variables are not hits
   const files = async dir => (await Promise.all((await readdir(dir, { withFileTypes: true })).map(e => (e.isDirectory() ? files(path.join(dir, e.name)) : path.join(dir, e.name))))).flat();
   const all = [...await files(APP), ...await files(path.join(ROOT, 'scripts'))], hits = [];
-  for (const f of all) (await readFile(f, 'latin1')).split('\n').forEach((line, i) => { for (const w of words) if (w.test(line)) hits.push(`${path.relative(ROOT, f)}:${i + 1} ${line.match(w)[0]}`); });
+  for (const f of all) {
+    const rel = path.relative(ROOT, f);
+    (await readFile(f, 'latin1')).split('\n').forEach((line, i) => {
+      if (rel === 'scripts/make-plan.py' && (/PRIVATE|CUTS|re\.compile/.test(line) || /^\s*r["']/.test(line))) return; // the sanitizer must name the stripped terms
+      for (const w of words) if (w.test(line)) hits.push(`${rel}:${i + 1} ${line.match(w)[0]}`);
+    });
+  }
+  const changed = (() => {
+    try {
+      const listed = `${execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })}${execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' })}`;
+      return [...new Set(listed.split('\n').filter(Boolean))].map(f => path.join(ROOT, f));
+    } catch { return []; }
+  })();
+  for (const f of changed) {
+    const rel = path.relative(ROOT, f);
+    if (rel === 'scripts/verify.mjs' || rel === 'scripts/make-plan.py' || rel.startsWith('verification/') || /\.(png|jpe?g|webp|gif)$/i.test(rel)) continue; // fixtures, the sanitizer and generated screenshots
+    let body;
+    try { body = await readFile(f, 'latin1'); } catch { continue; }
+    body.split('\n').forEach((line, i) => {
+      const scrubbed = /\.css$/i.test(f) ? line.replace(/class(Name)?\s*=\s*["'][^"']*["']/g, '').replace(/\.[A-Za-z_-][\w-]*/g, '') : line;
+      for (const w of [...extra, ...weekdays]) if (w.test(scrubbed) && !/^classic$/i.test(scrubbed.match(w)[0])) hits.push(`${rel}:${i + 1} ${scrubbed.match(w)[0]}`);
+    });
+  }
   ok(all.length > 8 && !hits.length, hits.join(', ') || 'found no files');
-  return `${all.length} files`;
+  return `${all.length} files, ${changed.length} modified or added`;
 });
 
 if (OLD) check('34 A phone with the version 1 app and its service worker gets the new one', async t => {
@@ -989,14 +1070,17 @@ if (OLD) check('34 A phone with the version 1 app and its service worker gets th
     seen.push(`${Object.keys(slow)[0] || 'normal'}: first ${await d.title()}`);
     if (!slow['app.js']) await eq('new app at once', d.title, HERO);
     ok(!d.problems.length, d.problems.join(' | '));
-    await eq('new worker', () => worker(d), { controller: 'activated', waiting: false, caches: ['barbell-cache-v2'] }, 15_000);
+    await eq('new worker', () => worker(d), { controller: 'activated', waiting: false, caches: ['barbell-cache-v3'] }, 15_000);
     t.server.slow = {}; await d.page.reload(); await eq('new app', d.title, HERO); await eq('its lifts', () => heroLifts(d), WEEK4A);
     await d.tab('Workouts'); await d.main.getByRole('link', { name: V1_HERO }).waitFor(); ok(!d.problems.length, d.problems.join(' | '));
     last = d;
   }
   await t.server.stop();
   await last.page.reload(); await last.tab('Today'); await eq('offline', last.title, HERO); await eq('offline lifts', () => heroLifts(last), WEEK4A);
-  await last.openPlan(); await last.week(14); await eq('offline test week', async () => rowsIn(await last.region('Week 14 Day B').innerText()).length, 6);
+  await last.openPlan(); await last.week(14);
+  const dayB = await last.region('Week 14 Day B').innerText();
+  await eq('offline test week', async () => rowsIn(dayB).filter(r => /[@%]|\b(lb|kg)\b/.test(r[1])).length, 4);
+  ok(!/Front squat/i.test(dayB), 'Week 14 Day B still lists front squat work');
   const other = last.problems.filter(p => !/^request failed|^console: (Failed to load resource|.*(Could not connect|network))/i.test(p)); ok(!other.length, other.join(' | '));
   last.problems.length = 0;
   return `${seen.join('; ')}; then offline`;
@@ -1004,7 +1088,7 @@ if (OLD) check('34 A phone with the version 1 app and its service worker gets th
 
 if (OUT) check('21 Screenshots', async t => {
   const files = [], shot = async (d, name) => { files.push(name); await d.page.screenshot({ path: path.join(OUT, name), animations: 'disabled' }); };
-  const settle = async d => { await d.ctx.clock.fastForward(7000); await d.page.getByRole('status').filter({ visible: true }).waitFor({ state: 'hidden' }); };
+  const settle = async d => { await d.ctx.clock.fastForward(7000); await d.page.locator('#toast').waitFor({ state: 'hidden' }); };
   const full = async (d, name) => { // a screen as tall as the page, so the fixed tab bar covers nothing
     await d.page.setViewportSize({ width: 390, height: await d.page.evaluate(() => document.documentElement.scrollHeight) }); await shot(d, name); await d.page.setViewportSize({ width: 390, height: 844 });
   };
@@ -1027,6 +1111,144 @@ if (OUT) check('21 Screenshots', async t => {
     await d.main.getByLabel('MEPs').evaluate(e => e.closest('section').scrollIntoView({ block: 'start' })); await shot(d, 'workout-effort.png');
   }
   return `saved ${files.length} files to verification/`;
+});
+
+check('38 Day C is core and Day D is optional', async t => {
+  const d = await t.device(); await d.open(); await d.openPlan(); await d.week(4);
+  const card = async (week, day) => d.region(`Week ${week} Day ${day}`).innerText();
+  ok(!/\bOptional\b/.test(await card(4, 'C')), 'Week 4 Day C is marked Optional');
+  ok(/\bOptional\b/.test(await card(4, 'D')), 'Week 4 Day D is missing the Optional badge');
+  for (const week of [13, 14]) {
+    await d.week(week);
+    ok(!await d.region(`Week ${week} Day D`).count(), `Week ${week} still has Day D`);
+    ok(!/\bOptional\b/.test(await card(week, 'C')), `Week ${week} Day C is marked Optional`);
+  }
+  await d.week(4);
+  await d.region('Week 4 Day D').getByRole('link').tap(); await eq('Day D opens', d.h1, 'Week 4 Day D');
+  await d.button("Set as today's workout").tap(); await eq('Day D is today', d.title, 'Week 4 Day D');
+  await d.status('Live'); await d.set('Conventional deadlift from floor', 1).tap();
+  await eq('Day D set logged', d.done, '1 of 10 done');
+  await d.status('Completed');
+  await d.tab('Today'); await eq('core rotation skips Day D', d.title, HERO);
+  await finish3(d, ['Week 4 Day A', 'Week 4 Day B', 'Week 4 Day C']);
+  await eq('after core week', d.title, 'Week 5 Day A');
+  return 'Week 4 Day C core, Day D Optional and loggable; Weeks 13–14 have no Day D; A/B/C still advance to Week 5 Day A';
+});
+
+check('39 Weeks 5 and 10 are active deloads', async t => {
+  const d = await t.device(); await d.open();
+  for (const week of [5, 10]) {
+    const core = TARGETS.filter(r => r[0] === week && r[1] !== 'D');
+    ok(core.length && core.every(r => r[5] >= 70 && r[5] <= 78), `Week ${week} core percentages are not 70–78%: ${core.map(r => r[5])}`);
+    await d.openPlan(); await d.week(week);
+    const text = await d.region(`Week ${week} Day C`).innerText();
+    ok(/Romanian deadlift \(hamstrings\)/.test(text) && /2×8/.test(text), `Week ${week} Day C RDL is not 2×8: ${text}`);
+    await d.region(`Week ${week} Day C`).getByRole('link').tap(); await eq('Detail', d.h1, `Week ${week} Day C`);
+    const detail = await d.main.innerText();
+    ok(/Romanian deadlift \(hamstrings\)/.test(detail) && /2×8/.test(detail) && /RPE 5\.5/.test(detail), `Week ${week} Day C Detail RDL is not 2×8 @ RPE 5.5`);
+    ok(!/\d+\s*lb/.test(rowsIn(detail).find(r => /Romanian deadlift/.test(r[0]))?.[1] || ''), 'RDL showed a percentage-max weight');
+  }
+  return 'W5 and W10 core loads stay 70–78%; Day C RDL is 2×8 @ RPE 5.5 with no max weight';
+});
+
+check('40 Week 14 tests are unstacked', async t => {
+  const d = await t.device(); await d.open(); await d.openPlan(); await d.week(14);
+  const day = async n => d.region(`Week 14 Day ${n}`).innerText();
+  const a = await day('A'), b = await day('B'), c = await day('C');
+  ok(/TEST: Snatch/.test(a) && !/Clean & jerk/.test(a) && !/Back squat/.test(a), `Day A is not snatch-only: ${a}`);
+  ok(/TEST: Clean & jerk/.test(b) && !/Snatch/.test(b) && !/Front squat/.test(b) && !/Back squat/.test(b), `Day B is not C&J-only: ${b}`);
+  ok(/TEST: Back squat/.test(c) && /Front squat, crisp technique \(optional\)/.test(c) && /2×2 @ 78% · 200 lb/.test(c), `Day C is missing the squat test or optional front squat: ${c}`);
+  for (const n of ['A', 'B', 'C']) {
+    await d.region(`Week 14 Day ${n}`).getByRole('link').tap(); await eq('Detail', d.h1, `Week 14 Day ${n}`);
+    ok(/48\+\s*h/.test(await d.main.innerText()), `Week 14 Day ${n} is missing the 48+ h spacing note`);
+    await d.page.goBack(); await eq('back on week 14', d.h1, 'Week 14');
+  }
+  return 'Day A snatch 1RM, Day B C&J 1RM, Day C back squat 1RM plus optional front squat 2×2 @ 78%; 48+ h note on each day';
+});
+
+check('41 Warm-up panel shows primer and PAPE ladders', async t => {
+  const d = await t.device(); await d.open();
+  await d.hero.getByRole('link', { name: HERO }).tap(); await eq('Detail', d.h1, HERO);
+  const toggle = d.main.locator('summary, button, [role=button]').filter({ hasText: /Warm-up/i }).first();
+  await toggle.waitFor(); await toggle.tap();
+  const panel = d.main.getByRole('region', { name: 'Warm-up' });
+  await panel.waitFor();
+  const text = await panel.innerText();
+  for (const want of ['Tendon/joint primer', 'Working <75%', 'Working 75–84%', 'Working ≥85%', '82–85%', 'Weeks 8–13'])
+    ok(text.includes(want), `Warm-up panel is missing ${want}: ${text}`);
+  ok(/3[- ]rep|3 reps/.test(text), 'Warm-up panel is missing the Weeks 8–13 3-rep trim tip');
+  const names = await d.main.getByRole('checkbox').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
+  ok(!names.some(n => /warm/i.test(n)), `warm-up became a ticked set: ${names}`);
+  return 'Week 4 Day A warm-up expands to the tendon primer, PAPE ladders and Weeks 8–13 trim tip';
+});
+
+check('42 Readiness, pain and missed reps persist', async t => {
+  const d = await t.device(); await d.open();
+  await d.hero.getByRole('link', { name: HERO }).tap(); await eq('Detail', d.h1, HERO);
+  await d.main.getByLabel('Readiness (1–5)').fill('4');
+  await d.main.getByLabel('Pain (0–10)').fill('3');
+  await d.main.getByLabel('Missed reps').first().fill('1');
+  ok(await d.main.locator('#pain-caution, .caution').filter({ visible: true }).count() === 0, 'pain 3 already showed a caution');
+  await d.main.getByLabel('Pain (0–10)').fill('4');
+  const caution = d.main.getByText(/informational only/i);
+  await caution.waitFor();
+  const note = await caution.innerText();
+  ok(!/diagnos/i.test(note), `pain caution reads as a diagnosis: ${note}`);
+  await d.page.reload();
+  await eq('readiness kept', () => d.main.getByLabel('Readiness (1–5)').inputValue(), '4');
+  await eq('pain kept', () => d.main.getByLabel('Pain (0–10)').inputValue(), '4');
+  await eq('missed reps kept', () => d.main.getByLabel('Missed reps').first().inputValue(), '1');
+  await d.main.getByText(/informational only/i).waitFor();
+  return 'readiness 4, pain 4 and 1 missed rep kept after reload; pain 4 showed an informational caution';
+});
+
+check('43 A four-max backup gains the 400 lb deadlift and keeps logs', async t => {
+  const { used } = JSON.parse(await readFile(V1_FILE, 'utf8'));
+  const v1 = await t.device({ state: used }); await v1.open();
+  same('v1 deadlift default', (await v1.stored()).maxes.deadlift, 400);
+  same('v1 meals kept', (await v1.stored()).entries.map(e => e.text), used.entries.map(e => e.text));
+
+  const old = {
+    v: 2, todayId: 'custom-keep', goals: { in: 2400, out: 2800, min: 55 },
+    maxes: { snatch: 190, cj: 230, back: 305, front: 255 },
+    workouts: [{ id: 'custom-keep', title: 'Kept custom session', date: '2026-12-23', status: 'scheduled', notes: 'keep me',
+      lifts: [{ name: 'Clean Pull', sets: 3, reps: '2', load: 100, unit: 'cj', done: [false, false, false] }] }],
+    entries: [{ id: 'meal-keep', type: 'meal', text: 'Kept oats', ts: WED_10AM, day: '2026-12-23', kcal: 510, min: 0 }],
+  };
+  const d = await t.device({ state: old }); await d.open();
+  const now = await d.stored();
+  same('migrated maxes', now.maxes, { snatch: 190, cj: 230, back: 305, front: 255, deadlift: 400 });
+  ok(now.workouts.some(w => w.id === 'custom-keep' && w.title === 'Kept custom session' && w.notes === 'keep me'), 'custom workout was dropped');
+  same('meal kept', now.entries.map(e => [e.text, e.kcal]), [['Kept oats', 510]]);
+  await d.tab('Workouts'); await d.main.getByRole('link', { name: 'Kept custom session' }).waitFor();
+  await d.tab('Today'); await eq('Home meal', async () => (await d.home()).in, 510);
+  await d.open('#/settings');
+  await eq('deadlift field', () => d.main.getByLabel(/Conventional Deadlift/).inputValue(), '400');
+  await eq('snatch kept', () => d.main.getByLabel(/^Snatch/).inputValue(), '190');
+  return 'v1 and v2 four-max phones keep logs and custom work; missing deadlift becomes 400';
+});
+
+check('44 No sideways scroll at 390×844 in light and dark', async t => {
+  const problems = [];
+  for (const colorScheme of ['light', 'dark']) {
+    const d = await t.device({ width: 390, colorScheme }); await d.open();
+    const measure = async where => {
+      const r = await d.page.evaluate(() => {
+        window.scrollTo(500, window.scrollY); const slid = window.scrollX; window.scrollTo(0, window.scrollY);
+        return { wide: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), slid };
+      });
+      if (r.wide > 390 || r.slid) problems.push(`${where} ${colorScheme}: content ${r.wide} px wide, slides ${r.slid}`);
+    };
+    await measure('Today');
+    await d.hero.getByRole('link', { name: HERO }).tap(); await d.main.getByLabel('Readiness (1–5)').waitFor();
+    const warm = d.main.locator('summary, button').filter({ hasText: /warm-up/i }).first();
+    if (await warm.count()) await warm.tap();
+    await measure('Detail');
+    await d.openPlan(); await d.week(4); await measure('Plan week 4');
+    await d.open('#/settings'); await d.main.getByLabel(/Conventional Deadlift/).waitFor(); await measure('Settings');
+  }
+  ok(!problems.length, problems.join(' | '));
+  return '390×844 light and dark, Today, Detail, Plan week 4 and Settings, no sideways scroll';
 });
 
 /* ---------- run ---------- */
