@@ -1,4 +1,4 @@
-Barbell verify, WebKit 27.2, 2026-12-22T13:22:21.716Z, app sha256 5661777f59e5
+Barbell verify, WebKit 27.2, 2026-12-24T12:58:34.924Z, app sha256 b372a349574b
 PASS  1 Today hero shows the planned session: Week 4 Day A; Snatch from floor 5×2 @ 73% · 135 lb RPE 7; Hang snatch (above knee) 3×3 @ 68% · 125 lb RPE 6.5; Snatch pull from floor 3×2 @ 86% · 160 lb RPE 7; Back squat 4×4 @ 72% · 220 lb RPE 7
 PASS  2 Sets tick, move the bar, survive reload, untick: 0 > 1 > 2 of 21, reload keeps 2, untick 0, bar redraws each time
 PASS  3 Live timer counts from its start through a restart, Completed stops it: real clock 00:01 after 2.6 s; reopened at 1:02:05; stopped at 1:02:15
@@ -9,25 +9,25 @@ PASS  7 Fast log: preset, typed, text calories, notes, delete, undo: preset 220 
 PASS  8a Voice missing: note shown, typing works: "Voice entry isn't available in this browser. Type below, or use the mic key on your keyboard."; typed 200 logged
 PASS  8b Voice "chicken bowl 650" fills the fields and logs: fields "chicken bowl" / 650, Home 650
 PASS  8c Voice denied: note shown, no crash, typing works: "Microphone or dictation is off for this app. Type below, or use the mic key on your keyboard."; typed 200 logged
-PASS  9 Workouts tab: lists, weekly totals, new, set as today: 9 then 11 recent, 2 upcoming; week {"sessions":2,"sets":8,"minutes":125,"meps":300}; hero became "Saturday Pulls"
-PASS  10a Export then import into a fresh phone round-trips: share sheet 3783 bytes, download 3783 bytes; identical state, Home 420/130/290/30
+PASS  9 Workouts tab: lists, weekly totals, new, set as today: 9 then 11 recent, 2 upcoming; week {"sessions":2,"sets":8,"minutes":125,"meps":300}; hero became "Heavy Pulls"
+PASS  10a Export then import into a fresh phone round-trips: share sheet 4050 bytes, download 4050 bytes; identical state, Home 420/130/290/30
 PASS  10b Invalid backups are refused and change nothing: refused not JSON, empty, other JSON, array, null, wrong types, truncated
 PASS  10c Hostile backup renders as plain text: v1 and v2 files shown literally on Today, editor, Detail, Workouts, Plan, Log, entry sheet, toast, Settings; 0 injected elements
 PASS  11 Installable on iPhone: manifest, icons, meta, relative paths: touch icon 180x180; manifest icons 192x192, 512x512, 512x512; start_url ./; no absolute paths
 PASS  12 Bottom tabs navigate and mark the current one: Workouts > "Workouts", Log > "Fast log", Today > "Today"
-PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 24 views, 700 controls, shortest 44.0 px, no sideways scroll
-PASS  14 New day starts at zero and keeps yesterday: 700/200 until midnight, then 0/0; Log still shows "Wed, Dec 23 700 in, 200 out"
+PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 28 views, 868 controls, shortest 44.0 px, no sideways scroll
+PASS  14 New day starts at zero and keeps yesterday: 700/200 until midnight, then 0/0; Log still shows "Dec 23 700 in, 200 out"
 PASS  15 Opens offline after one visit: server stopped, reloaded twice, sets ticked offline were kept
 PASS  17 Sheet errors are visible and block the save: Add the calories; Add calories or active minutes; Name at least one lift
 PASS  18 Logging while the mic still listens does not refill the form: logged 650 once, form stayed empty
 PASS  19 Calories in text: decimals and several figures: yogurt 12.5 calories = 13; eggs 200 cal and toast 150 cal = 350; Rice bowl 1,200 = 1200
 PASS  20 Setting another workout as today pauses the live one: first session reads 00:05 ten minutes later
 PASS  22 Opens on Week 4 Day A with its weights, whatever the date: 135 lb / 125 lb / 160 lb / 220 lb on 2026-12-23, 2027-01-20, 2026-11-30
-PASS  23 All 169 weights on the plan and on 42 Workout Details: 169 weights on 14 weeks, 169 on 42 Details with matching plates, no others; 134 accessories without a weight
+PASS  23 All 175 weights on the plan and on 51 Workout Details: 175 weights on 14 weeks, 175 on 51 Details with matching plates, no others; 164 accessories without a weight
 PASS  24 Accessories have no weight, warm-up is one entry without sets: Chest-supported DB row (upper back) 2×10, Face pull or band pull-apart (posture) 2×15, Pallof press (core) 2×10/side; "Snatch day warm-up, ~15 min incl. ramp sets"
-PASS  25 Weeks 1 to 3 are completed, week 4 is current: picker 1 completed tick, 2 completed tick, 3 completed tick, 4 current, 5 to do; week 3 Completed Dec 14, Completed Dec 15, Completed Dec 17
-PASS  26 A new max moves every weight of that lift and nothing else: Snatch 195 moved 57 of 57 snatch rows and no other; kept after reload; reset gives 135
-PASS  27 Blank and absurd maxes are refused and change nothing: refused blank, 0, -230, 44, 1501, 999999, 1e9; kept 190
+PASS  25 Weeks 1 to 3 are completed, week 4 is current: picker 1 completed tick, 2 completed tick, 3 completed tick, 4 current, 5 to do; weeks 1 to 3 read "Completed" without a date, none of them counts as done today
+PASS  26 A new max moves every weight of that lift and nothing else: Snatch 195 moved 56 of 56 snatch rows and no other; kept after reload; reset gives 135
+PASS  27 Blank and absurd maxes are refused and change nothing: refused blank, 0, -230, 44, 1501, blank, 44, 1501, 999999, 1e9; kept 190
 PASS  28 Completing a session moves the hero to the next one: A > B, reload, Undo B, B > C > Week 5 Day A, week 4 marked completed
 PASS  29 Skipping Day C and picking any session: Week 5 Day A picked past Day C > Week 5 Day B; Week 9 Day B still picked on Dec 24
 PASS  30 Opening on a version 1 phone keeps what was logged and drops the samples: 8 untouched samples gone, kept 5 workouts and 3 entries; same from a backup file; live timer went on at 30:00
@@ -36,6 +36,16 @@ PASS  32 Editing a plan session shows its weight, keeps cues and ticks, and can 
 PASS  35 A live session always holds Today: Week 4 Day A stayed on Today while live
 PASS  36 The plan can be finished with a session skipped: Week 14 done, no jump back to Week 4
 PASS  37 Full or blocked storage never loses what is stored: old data untouched and shown, warning visible, fresh phone still opens
-PASS  33 Nothing personal in docs/ and scripts/: 16 files
-PASS  21 Screenshots: saved 9 files to verification/
-39 passed, 0 failed, 0 skipped
+PASS  38 A new deadlift max moves every deadlift weight, live, and nothing else: 415 moved 9 of 9 deadlift rows and no other; kept after reload; reset gives 280 lb
+PASS  39 Day C is core, Day D is optional and only in weeks 4 to 12: 51 cards: Core on every A, B and C, Optional on the 9 Day D
+PASS  40 Day D is offered but never suggested, and can be picked, started, logged and completed: offered through week 4, skipped by A > B > C > Week 5 Day A, picked, timed 45:00, logged 2 of 10 sets, completed; the core count and hero ignore it
+PASS  41 Weeks 5 and 10 are active deloads at 70 to 78%: week 5 70–78%, week 10 72–78%, 12 lifts each; RDL 2×8 RPE 5.5 on both Day C
+PASS  42 Week 14 tests one lift a day: TEST: Snatch from floor, best clean single 3×1 @ 100% · 185 lb; TEST: Clean & jerk, best single 3×1 @ 100% · 230 lb; TEST: Back squat, best single 2×1 @ 100% · 305 lb; optional front squat 2×2 @ 78%; 48+ h on the plan and all three days
+PASS  43 The warm-up panel shows the right template, primer, ladder and trim tip: 30 sessions with WU-A, B or C mark the ladder of their first lift, 18 stress the 3-rep trim; WU-T and Day D use their own ramps
+PASS  44 Readiness, pain and missed reps are optional, kept, cleared, and not repeated: readiness 4, pain 4, missed 2 and 0 kept after reload; note at 4, 10 and 5, not at 0 or 3; "Pain is 4 or higher. Consider swapping the movement. If it is sharp, numb, or doesn't clear after the warm-up, consider consulting a clinician."
+PASS  45 A version 2 phone with four maxes and logged sessions keeps everything: 3 workouts, 2 entries, 4 maxes and the pick kept; deadlift 400; an old week 5 session keeps 62% until it is reset to 72%; same from a backup file
+PASS  46 The offline cache holds every file of the app and replaces the old one: barbell-cache-v3 holds 10 entries: ./, app.js, icons/apple-touch-icon.png, icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, index.html, manifest.json, plan.js, styles.css
+PASS  47 No weekday names or studio words on any screen of the plan: 68 screens: Workouts, Settings, 14 plan weeks, 51 Details with the warm-up open, one of them finished today
+PASS  21 Screenshots: saved 22 files to verification/
+PASS  33 Nothing personal in any tracked or new file: 50 files, by 21 patterns
+49 passed, 0 failed, 0 skipped
