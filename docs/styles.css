@@ -84,7 +84,20 @@ main {
 .rx { font-weight: 500; white-space: nowrap; }
 .lift .rx b { font-size: 23px; letter-spacing: -.01em; }
 .lift .hint { margin-top: 4px; }
-.warmup { font-size: 14px; color: var(--ink-2); margin: 10px 0 4px; }
+.warmup { font-size: 14px; color: var(--ink-2); margin: 10px 0 4px; overflow-wrap: anywhere; }
+.warmup-box { margin: 10px 0 4px; background: var(--fill); border-radius: 14px; }
+.warmup-box summary { min-height: 44px; padding: 10px 12px; font-size: 14px; color: var(--ink-2); cursor: pointer; overflow-wrap: anywhere; display: flex; align-items: center; }
+.warmup-body { padding: 0 12px 12px; display: grid; gap: 8px; overflow-wrap: anywhere; }
+.warmup-body h3 { font-size: 16px; line-height: 1.25; }
+.warmup-steps, .pape { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+.warmup-steps li, .pape li { overflow-wrap: anywhere; }
+.warmup-steps .hint, .pape .hint { display: block; }
+.wu-ex { font-weight: 600; }
+.missed { margin-top: 10px; }
+.caution { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--fill); color: var(--ink-2); font-size: 14px; }
+.caution[hidden] { display: none; }
+.rotation { margin: 0 4px 14px; overflow-wrap: anywhere; }
+.hero-head .tag, h1 + .tag { margin-left: 4px; }
 .zone { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); }
 .zone::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--z); }
 .plates { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; align-items: center; }
@@ -126,6 +139,7 @@ main {
 .rows .hint { flex-basis: 100%; }
 .rows .light { color: var(--ink-2); font-size: 15px; padding: 6px 0; }
 .rows + .btn { margin-top: 10px; }
+.card > .tag { display: inline-block; margin: 6px 0 0; }
 output { font-size: 15px; color: var(--ink-2); }
 output b { font-size: 20px; color: var(--ink); }
 output:empty { display: none; }
