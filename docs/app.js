@@ -54,6 +54,109 @@ const startApp = () => {
   const CHEV = svg('M9 5l7 7-7 7', 'chev'), BACK = svg('M15 5l-7 7 7 7', 'chev'), TICK = svg('M5 12.5l4.5 4.5L19 7.5'), X = svg('M6 6l12 12M18 6L6 18');
   const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 
+  /* ---------- appearance: stored apart from the workouts, so it can never damage them ---------- */
+  const LOOK_KEY = 'barbell-appearance:v1', PHOTO_EDGE = 1600;
+  const SLIDERS = { blur: [0, 28, 10], opacity: [40, 90, 60], posY: [0, 100, 50] }; // lowest, highest, default
+  const normLook = s => ({ ...Object.fromEntries(Object.entries(SLIDERS).map(([k, [lo, hi, start]]) => [k, int(s?.[k], lo, hi) ?? start])), hasPhoto: s?.hasPhoto === true });
+  function loadLook() { try { return normLook(JSON.parse(localStorage.getItem(LOOK_KEY))); } catch { return normLook(null); } }
+  let look = loadLook(), lookNote = '', photoBusy = false, photoTurn = 0;
+  function applyLook() {
+    const css = document.documentElement.style;
+    css.setProperty('--glass-blur', `${look.blur}px`);
+    css.setProperty('--glass-alpha', look.opacity / 100);
+    css.setProperty('--bg-pos-y', `${look.posY}%`);
+    // Phone photos are wider than the screen, so they fill it with no height to spare. Zoom in off centre, or the position slider would do nothing.
+    css.setProperty('--bg-zoom', 1 + Math.abs(look.posY - 50) / 50 * 0.3);
+  }
+  applyLook();
+  function saveLook() {
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { lookNote = 'Not saved: browser storage is full or blocked.'; }
+  }
+  /** Settings draws the controls once. This fills them in, so a drag never loses its slider. */
+  function lookUi() {
+    const box = $('#look');
+    if (!box) return;
+    for (const el of $$('[data-look]', box)) {
+      const shown = `${look[el.dataset.look]}${el.dataset.look === 'blur' ? ' px' : '%'}`;
+      el.value = look[el.dataset.look]; el.setAttribute('aria-valuetext', shown); $('output', el.parentElement).textContent = shown;
+    }
+    $('[data-look=posY]', box).disabled = !look.hasPhoto;
+    const choose = $('[data-act=photo]', box), remove = $('[data-act=remove-photo]', box), note = $('#look-note');
+    choose.textContent = look.hasPhoto ? 'Change photo' : 'Choose photo';
+    choose.disabled = remove.disabled = photoBusy; remove.hidden = !look.hasPhoto;
+    note.textContent = lookNote; note.hidden = !lookNote;
+  }
+
+  /** One request on the photo store. Rejects when IndexedDB is missing, blocked or full. */
+  const photoDb = (mode, run) => new Promise((done, fail) => {
+    const open = indexedDB.open('barbell-appearance', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('bg');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('bg', mode), req = run(tx.objectStore('bg'));
+        tx.oncomplete = () => { db.close(); done(req.result); };
+        tx.onabort = () => { db.close(); fail(tx.error); };
+      } catch (e) { db.close(); fail(e); }
+    };
+  });
+  const dropImage = img => URL.revokeObjectURL(img.src);
+  /** A decoded image that owns an object URL: show it, or drop it. */
+  async function imageOf(blob) {
+    const img = Object.assign(new Image(), { alt: '', src: URL.createObjectURL(blob) });
+    try { await img.decode(); return img; } catch (e) { dropImage(img); throw e; }
+  }
+  function showPhoto(img) {
+    const old = $('#bg img');
+    $('#bg')?.replaceChildren(...(img ? [img] : []));
+    if (old) dropImage(old);
+  }
+  /** A camera photo is several MB. The screen needs far less. */
+  async function shrink(file) {
+    const src = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => imageOf(file)); // some formats only open as an image
+    const w = src.naturalWidth ?? src.width, h = src.naturalHeight ?? src.height, k = Math.min(1, PHOTO_EDGE / Math.max(w, h));
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) }), pen = canvas.getContext('2d');
+    pen.fillStyle = '#d9e2ee'; pen.fillRect(0, 0, canvas.width, canvas.height); // JPEG has no transparency
+    pen.drawImage(src, 0, 0, canvas.width, canvas.height);
+    src.close ? src.close() : dropImage(src);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('The photo could not be encoded');
+    return blob;
+  }
+  async function choosePhoto(file) {
+    photoTurn++; photoBusy = true; lookNote = 'Getting the photo ready…'; lookUi();
+    let img, failed = "That file couldn't be opened as a photo. Try a JPEG or PNG. Nothing changed.";
+    try {
+      const blob = await shrink(file);
+      img = await imageOf(blob);
+      failed = "This browser couldn't store the photo. Private browsing or full storage can block it. Nothing changed.";
+      const kept = { type: blob.type, bytes: await blob.arrayBuffer() }; // Safari's private windows refuse a Blob here, but take its bytes
+      await photoDb('readwrite', s => s.put(kept, 'photo'));
+      showPhoto(img); look.hasPhoto = true; lookNote = ''; saveLook();
+    } catch { if (img) dropImage(img); lookNote = failed; }
+    photoBusy = false; lookUi();
+  }
+  async function removePhoto() {
+    photoTurn++; photoBusy = true; lookUi();
+    try {
+      await photoDb('readwrite', s => s.delete('photo'));
+      showPhoto(null); look.hasPhoto = false; lookNote = ''; saveLook();
+    } catch { lookNote = "The photo couldn't be removed. Try again."; }
+    photoBusy = false; lookUi(); $('#look [data-act=photo]')?.focus();
+  }
+  async function loadPhoto() {
+    const turn = ++photoTurn;
+    if (!look.hasPhoto) return showPhoto(null);
+    try {
+      const kept = await photoDb('readonly', s => s.get('photo')), img = kept && await imageOf(new Blob([kept.bytes], { type: kept.type }));
+      if (turn !== photoTurn) { if (img) dropImage(img); return; } // chosen or removed meanwhile
+      showPhoto(img);
+      if (!img) { look.hasPhoto = false; saveLook(); } // the browser cleared it
+    } catch { if (turn === photoTurn) lookNote = "Your saved photo couldn't be loaded. Reopen the app, or choose it again."; }
+    lookUi();
+  }
+
   /* ---------- state: everything loaded or imported passes through normalize ---------- */
   const validDay = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && dayKey(fromKey(v)) === v;
 
@@ -394,15 +497,15 @@ const startApp = () => {
     return `<header class="top"><a class="back" href="#/workouts">${BACK}Workouts</a><a class="btn" href="#/settings">Maxes</a></header>
     <nav class="weeks" aria-label="Plan weeks">${PLAN.weeks.map(({ week: k }) => `<a class="num ${state(k).replace(' ', '-')}" href="#/plan/${k}" aria-label="Week ${k}, ${PLAN.weeks[k - 1].block}, ${state(k)}" ${k === n ? 'aria-current="page"' : ''}>${k}${left(k) ? '' : TICK}</a>`).join('')}</nav>
     <div class="top" style="align-items:baseline"><h1>Week ${n}</h1><span class="muted">${3 - left(n)} of 3 core done</span></div>
-    <p class="meta">${esc(info.block)}, ${esc(info.intensity)}<br>${esc(info.focus)}</p>
+    <div class="loose"><p class="meta">${esc(info.block)}, ${esc(info.intensity)}<br>${esc(info.focus)}</p>
     ${info.notes ? `<p class="hint week-notes">${esc(info.notes)}</p>` : ''}
-    <p class="hint rotation">Rotate A → B → C at your own pace, with no fixed days.${sessions(n).some(optional) ? ' Day D is optional.' : ''}</p>
+    <p class="hint rotation">Rotate A → B → C at your own pace, with no fixed days.${sessions(n).some(optional) ? ' Day D is optional.' : ''}</p></div>
     ${sessions(n).map(w => `<section class="card" aria-label="${esc(w.title)}">
       <a class="hero-head" href="${link(w)}"><h2 style="font-size:20px">Day ${planOf(w.id).day}</h2>${badge(w)}<span class="tag ${w.status}">${undone(w) ? w.status === 'live' ? 'Live' : w === hero ? "Today's workout" : '' : `Completed${w.date ? ` ${sessionDate(w)}` : ''}`}</span>${CHEV}</a>
       <p class="warmup">${esc(planOf(w.id).warmup)}</p>
       <ul class="rows">${w.lifts.map(l => `<li class="${l.load === null ? 'light' : ''}"><span class="name">${esc(l.name)}</span><span class="rx num">${rx(l)}</span>${ramp(l) ? `<span class="hint num">${ramp(l)}</span>` : ''}</li>`).join('')}</ul>
       ${undone(w) && w !== hero ? `<button class="btn wide" data-act="make-today" data-id="${esc(w.id)}">Set as today's workout</button>` : ''}</section>`).join('')}
-    <p class="hint" style="padding:0 4px">Weights are a percentage of your full max, rounded to the nearest 5 lb.</p>`;
+    <p class="hint loose" style="padding:0 4px">Weights are a percentage of your full max, rounded to the nearest 5 lb.</p>`;
   }
 
   const zoneBar = w => {
@@ -425,7 +528,7 @@ const startApp = () => {
 
   function viewWorkout(id) {
     const w = byId(id);
-    if (!w) return `<a class="back" href="#/workouts">${BACK}Workouts</a><p class="muted" style="padding:32px 0">This workout was deleted.</p>`;
+    if (!w) return `<a class="back" href="#/workouts">${BACK}Workouts</a><p class="muted loose" style="margin:32px 0">This workout was deleted.</p>`;
     const isToday = todayWorkout() === w, plan = planOf(id);
     const back = isToday ? ['#/today', 'Today'] : plan ? [`#/plan/${plan.week}`, `Week ${plan.week}`] : ['#/workouts', 'Workouts'];
     return `<header class="top"><a class="back" href="${back[0]}">${BACK}${back[1]}</a>
@@ -468,10 +571,11 @@ const startApp = () => {
     <div class="chips">${meal ? MEALS.map(([n, k], i) => `<button class="chip" data-act="preset" data-v="meal" data-i="${i}">${esc(n)}<b class="num">${k}</b></button>`).join('')
       : NOTES.map((n, i) => `<button class="chip" data-act="preset" data-v="note" data-i="${i}">${esc(n)}</button>`).join('')}</div>
     <h2 class="section">Today <small class="num">${n0(d.in)} in, ${n0(d.out)} out</small></h2>
-    ${now.length ? `<section class="card list">${now.map(entryRow).join('')}</section>` : '<p class="muted" style="padding:0 4px">Nothing logged yet.</p>'}
+    ${now.length ? `<section class="card list">${now.map(entryRow).join('')}</section>` : '<p class="muted loose" style="padding:0 4px">Nothing logged yet.</p>'}
     ${past.map(k => { const p = dayTotals(k); return `<h2 class="section">${fmtDate(k)} <small class="num">${n0(p.in)} in, ${n0(p.out)} out</small></h2><section class="card list">${list(k).map(entryRow).join('')}</section>`; }).join('')}`;
   }
 
+  const slider = (label, k, ends = '') => `<label class="field slide"><span>${label}<output class="num"></output></span><input type="range" data-look="${k}" min="${SLIDERS[k][0]}" max="${SLIDERS[k][1]}" step="1" aria-label="${label}">${ends}</label>`;
   function viewSettings() {
     const samples = S.workouts.filter(w => w.sample).length;
     return `<a class="back" href="#/today">${BACK}Today</a><header class="top"><h1>Settings</h1></header>
@@ -482,6 +586,12 @@ const startApp = () => {
       ${MK.some(k => S.maxes[k] !== PLAN.maxes[k]) ? `<button type="button" class="btn" data-act="reset-maxes">Reset to ${MK.map(k => PLAN.maxes[k]).join(' / ')}</button>` : ''}</form>
     <section class="card"><h2 style="font-size:20px;margin-bottom:10px">Daily targets</h2>
       <div class="g3" data-goals>${numField('Calories in', 'in', S.goals.in)}${numField('Calories out', 'out', S.goals.out)}${numField('Active min', 'min', S.goals.min)}</div></section>
+    <section class="card stack" id="look" aria-label="Background"><h2 style="font-size:20px">Background</h2>
+      <div class="row"><button class="btn" data-act="photo"></button><button class="btn danger" data-act="remove-photo">Remove photo</button></div>
+      <p class="hint">Stored only on this device. Never uploaded.</p>
+      <p class="notice" id="look-note" role="status" hidden></p>
+      ${slider('Blur', 'blur')}${slider('Panel opacity', 'opacity')}${slider('Photo position', 'posY', '<span class="ends" aria-hidden="true"><span>Top</span><span>Bottom</span></span>')}
+      <button class="btn" data-act="reset-look">Reset sliders</button></section>
     <section class="card stack"><h2 style="font-size:20px">Backup</h2>
       <p class="muted">Everything lives on this device only. Export now and then, and save the file to iCloud Drive.</p>
       <button class="btn primary" data-act="export">Export backup (JSON)</button><button class="btn" data-act="import">Import backup</button></section>
@@ -502,6 +612,7 @@ const startApp = () => {
     const route = page + '/' + id, fk = document.activeElement?.dataset?.fk;
     if (rec && page !== 'log') stopMic();
     $('#view').innerHTML = views[page](id);
+    lookUi();
     popped = null; renderedDay = dayKey();
     const w = page === 'workout' && byId(id);
     const tab = page === 'settings' || (w && w === todayWorkout()) ? 'today' : page === 'workout' || page === 'plan' ? 'workouts' : page;
@@ -732,6 +843,9 @@ const startApp = () => {
     mic: () => (rec ? stopMic() : startMic()),
     close: () => sheet.close(),
     toast() { $('#toast').classList.remove('show'); const f = toastFn; toastFn = null; f?.(); },
+    photo: () => $('#photo-file')?.click(),
+    'remove-photo': removePhoto,
+    'reset-look'() { look = { ...normLook(null), hasPhoto: look.hasPhoto }; lookNote = ''; applyLook(); saveLook(); lookUi(); },
     export: exportBackup,
     import: () => $('#import-file').click(),
     'clear-samples'() {
@@ -775,6 +889,7 @@ const startApp = () => {
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
     if (d.draft) { draft[d.draft] = el.value; return; }
+    if (d.look) { look[d.look] = Number(el.value); lookNote = ''; applyLook(); saveLook(); lookUi(); return; }
     const lift = el.closest('[data-lift]');
     if (lift) {
       const get = k => $(`[data-k=${k}]`, lift);
@@ -799,6 +914,7 @@ const startApp = () => {
     }
   });
   $('#import-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
+  $('#photo-file')?.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) choosePhoto(f); }); // the previous index.html has no such input
 
   /* ---------- lifecycle ---------- */
   const busy = () => sheet.open || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
@@ -810,10 +926,12 @@ const startApp = () => {
   addEventListener('pageshow', tick);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   addEventListener('hashchange', () => { if (sheet.open) sheet.close(); render(); });
+  addEventListener('storage', e => { if (e.key === LOOK_KEY) { look = loadLook(); applyLook(); lookUi(); loadPhoto(); } });
   addEventListener('storage', e => { if (e.key === KEY && e.newValue) { const n = load(); if (n) { S = n; if (!busy()) render(); } } });
   navigator.storage?.persist?.().catch(() => {});
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
   render();
+  loadPhoto();
   save(); // last, because a failed save shows a toast
 };
 

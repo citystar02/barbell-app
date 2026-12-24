@@ -3,13 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
 <title>Barbell</title>
 <meta name="description" content="Personal Olympic lifting tracker">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f2f2f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#d9e2ee">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -21,6 +20,7 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+<div id="bg" aria-hidden="true"></div>
 <main id="view" tabindex="-1"></main>
 <nav class="tabs" aria-label="Main">
   <a href="#/today" data-tab="today"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 14h24M8 6v16M20 6v16M4.5 10v8M23.5 10v8"/></svg><span>Today</span></a>
@@ -30,6 +30,7 @@
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="import-file" accept="application/json,.json" hidden>
+<input type="file" id="photo-file" accept="image/*" hidden>
 <noscript>This app needs JavaScript.</noscript>
 <script src="./plan.js"></script>
 <script src="./app.js"></script>

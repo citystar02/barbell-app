@@ -1,4 +1,4 @@
-Barbell verify, WebKit 27.2, 2026-12-24T13:27:14.348Z, app sha256 31045332a161
+Barbell verify, WebKit 27.2, 2026-12-24T23:49:19.935Z, app sha256 c63930bd6311
 PASS  1 Today hero shows the planned session: Week 4 Day A; Snatch from floor 5×2 @ 73% · 135 lb RPE 7; Hang snatch (above knee) 3×3 @ 68% · 125 lb RPE 6.5; Snatch pull from floor 3×2 @ 86% · 160 lb RPE 7; Back squat 4×4 @ 72% · 220 lb RPE 7
 PASS  2 Sets tick, move the bar, survive reload, untick: 0 > 1 > 2 of 21, reload keeps 2, untick 0, bar redraws each time
 PASS  3 Live timer counts from its start through a restart, Completed stops it: real clock 00:01 after 2.6 s; reopened at 1:02:05; stopped at 1:02:15
@@ -15,7 +15,7 @@ PASS  10b Invalid backups are refused and change nothing: refused not JSON, empt
 PASS  10c Hostile backup renders as plain text: v1 and v2 files shown literally on Today, editor, Detail, Workouts, Plan, Log, entry sheet, toast, Settings; 0 injected elements
 PASS  11 Installable on iPhone: manifest, icons, meta, relative paths: touch icon 180x180; manifest icons 192x192, 512x512, 512x512; start_url ./; no absolute paths
 PASS  12 Bottom tabs navigate and mark the current one: Workouts > "Workouts", Log > "Fast log", Today > "Today"
-PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 28 views, 868 controls, shortest 44.0 px, no sideways scroll
+PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 28 views, 878 controls, shortest 44.0 px, no sideways scroll
 PASS  14 New day starts at zero and keeps yesterday: 700/200 until midnight, then 0/0; Log still shows "Dec 23 700 in, 200 out"
 PASS  15 Opens offline after one visit: server stopped, reloaded twice, sets ticked offline were kept
 PASS  17 Sheet errors are visible and block the save: Add the calories; Add calories or active minutes; Name at least one lift
@@ -44,8 +44,22 @@ PASS  42 Week 14 tests one lift a day: TEST: Snatch from floor, best clean singl
 PASS  43 The warm-up panel shows the right template, primer, ladder and trim tip: 30 sessions with WU-A, B or C mark the ladder of their first lift, 18 stress the 3-rep trim; WU-T and Day D use their own ramps
 PASS  44 Readiness, pain and missed reps are optional, kept, cleared, and not repeated: readiness 4, pain 4, missed 2 and 0 kept after reload; note at 4, 10 and 5, not at 0 or 3; "Pain is 4 or higher. Consider swapping the movement. If it is sharp, numb, or doesn't clear after the warm-up, consider consulting a clinician."
 PASS  45 A version 2 phone with four maxes and logged sessions keeps everything: 3 workouts, 2 entries, 4 maxes and the pick kept; deadlift 400; an old week 5 session keeps 62% until it is reset to 72%; same from a backup file
-PASS  46 The offline cache holds every file of the app and replaces the old one: barbell-cache-v4 holds 10 entries: ./, app.js, icons/apple-touch-icon.png, icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, index.html, manifest.json, plan.js, styles.css
+PASS  46 The offline cache holds every file of the app and replaces the old one: barbell-cache-v5 holds 10 entries: ./, app.js, icons/apple-touch-icon.png, icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, index.html, manifest.json, plan.js, styles.css
 PASS  47 No weekday names or studio words on any screen of the plan: 68 screens: Workouts, Settings, 14 plan weeks, 51 Details with the warm-up open, one of them finished today
-PASS  21 Screenshots: saved 22 files to verification/
-PASS  33 Nothing personal in any tracked or new file: 43 files, by 21 patterns
-49 passed, 0 failed, 0 skipped
+PASS  48 Pale Glass is the look on a light and a dark phone, edge to edge (WebKit): 5 screens the same on both, 390 px wide; the backdrop covers 390x844
+PASS  48 Pale Glass is the look on a light and a dark phone, edge to edge (Chrome): 5 screens the same on both, 390 px wide; the backdrop covers 390x844
+PASS  49 Sliders change the glass live, are kept, and never touch the workouts (WebKit): blur 24, opacity 85 live and after reload; dragged to 28; reset; bad stored values fall back; the workout record is byte for byte the same
+PASS  49 Sliders change the glass live, are kept, and never touch the workouts (Chrome): blur 24, opacity 85 live and after reload; dragged to 28; reset; bad stored values fall back; the workout record is byte for byte the same
+PASS  50 A chosen photo stays on the phone, fills the screen, survives a reload and can be removed (WebKit): 612 KB 3024x4032 kept as 129 KB 1200x1600; seen at header, gutter, tab bar, panel; position 0 and 100% reach the edges; EXIF turned; a bad file changes nothing; 1 object URL with a photo, 0 after; nothing sent
+PASS  50 A chosen photo stays on the phone, fills the screen, survives a reload and can be removed (Chrome): 430 KB 3024x4032 kept as 51 KB 1200x1600; seen at header, gutter, tab bar, panel; position 0 and 100% reach the edges; EXIF turned; a bad file changes nothing; 1 object URL with a photo, 0 after; nothing sent
+PASS  51 Without IndexedDB, or with the photo gone from it, the app says so and carries on (WebKit): "This browser couldn't store the photo. Private browsing or full storage can block it. Nothing changed."; a missing photo falls back to the gradient
+PASS  51 Without IndexedDB, or with the photo gone from it, the app says so and carries on (Chrome): "This browser couldn't store the photo. Private browsing or full storage can block it. Nothing changed."; a missing photo falls back to the gradient
+PASS  52 Text is at least 4.5:1 on the default backdrop (WebKit): 995 texts; worst header 12.74 ("0 of 3 core done", Plan), panels 10.05 ("Weights are a percentage of yo", Plan), controls 6.43 ("Erase everything", Settings), .tabs 6.70 ("Log", Workout Detail), dialog 5.76 ("Add the calories", meal sheet), on the backdrop 6.31 ("Reset to the plan", Workout Detail)
+PASS  52 Text is at least 4.5:1 on the default backdrop (Chrome): 995 texts; worst header 12.49 ("0 of 3 core done", Plan), panels 9.81 ("Weights are a percentage of yo", Plan), controls 6.47 ("Live", Plan), .tabs 12.88 ("Today", Log), dialog 5.93 ("Add the calories", meal sheet), on the backdrop 6.30 ("Reset to the plan", Workout Detail)
+PASS  53 Text is at least 4.5:1 over a black and vivid photo (WebKit): 1005 texts; worst header 6.15 ("0 of 3 core done", Plan), panels 5.92 ("Weights are a percentage of yo", Plan), controls 5.07 ("Completed", Today), .tabs 6.22 ("Workouts", Today), dialog 5.76 ("Add the calories", meal sheet), on the backdrop 5.48 ("Reset to the plan", Workout Detail)
+PASS  53 Text is at least 4.5:1 over a black and vivid photo (Chrome): 1005 texts; worst header 6.06 ("the date", Today), panels 5.83 ("Weights are a percentage of yo", Plan), controls 5.07 ("Completed", Today), .tabs 6.22 ("Workouts", Today), dialog 5.88 ("Add the calories", meal sheet), on the backdrop 5.00 ("420 in, 0 out", Log)
+SKIP  54 The blur is really painted (WebKit): Playwright's WebKit accepts backdrop-filter but does not paint it: steepest step {"0":88,"10":88,"28":88} at 0, 10 and 28 px
+PASS  54 The blur is really painted (Chrome): steepest step between pixels in a panel over hard stripes: 92 at 0 px, 2 at 10 px, 1 at 28 px
+PASS  21 Screenshots: saved 24 files to verification/
+PASS  33 Nothing personal in any tracked or new file: 45 files, by 21 patterns
+62 passed, 0 failed, 1 skipped

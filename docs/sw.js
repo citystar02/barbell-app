@@ -1,7 +1,7 @@
 // Offline support. Network first so updates show up; cache when offline or slow.
 // Only ever touches caches with our own prefix: a github.io origin is shared between repos.
 const PREFIX = 'barbell-cache-';
-const CACHE = PREFIX + 'v4';
+const CACHE = PREFIX + 'v5';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './plan.js', './manifest.json',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-maskable-512.png'];

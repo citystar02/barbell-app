@@ -4,6 +4,8 @@
 // VERIFY_ONLY=<regex> runs only the checks whose name matches, and leaves verification/ untouched.
 // VERIFY_OLD_DIR=<folder> holds the version 1 app (git archive 813bd11 docs). It adds the upgrade check
 // and records scripts/v1-state.json from that app again.
+// The Pale Glass checks run in WebKit and in Google Chrome. Without Chrome installed its half is skipped.
+// Screens over the test photo go to node_modules/.photo-shots/, so neither the photo nor a picture of it can be committed.
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -12,13 +14,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { webkit } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.resolve(process.env.VERIFY_DIR || path.join(ROOT, 'docs'));
 const OLD = process.env.VERIFY_OLD_DIR && path.resolve(process.env.VERIFY_OLD_DIR);
 const ONLY = new RegExp(process.env.VERIFY_ONLY || '');
 const OUT = process.env.VERIFY_DIR || process.env.VERIFY_ONLY ? null : path.join(ROOT, 'verification');
+const PHOTO_OUT = path.join(ROOT, 'node_modules/.photo-shots');
 const V1_FILE = path.join(ROOT, 'scripts/v1-state.json');
 const KEY = 'barbell-tracker:v1';
 const BASE = '/repo/';
@@ -30,7 +33,8 @@ const CHECK_MS = 120_000;
 const TARGETS = JSON.parse(await readFile(path.join(ROOT, 'scripts/plan-targets.json'), 'utf8'));
 const ACCESSORIES = 154; // spreadsheet rows with sets but no percentage
 const SESSIONS = 51; // 14 weeks of A, B and C, and Day D in weeks 4 to 12
-const CACHE = 'barbell-cache-v4';
+const CACHE = 'barbell-cache-v5';
+const LOOK_KEY = 'barbell-appearance:v1';
 const daysOf = week => ['A', 'B', 'C', ...(week >= 4 && week <= 12 ? ['D'] : [])];
 
 /* ---------- output ---------- */
@@ -81,8 +85,8 @@ const problemsOf = page => {
   return seen;
 };
 
-async function device(browser, server, { width = 390, colorScheme = 'light', init, initArg, realClock = false, time = MORNING, state } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+async function device(browser, server, { width = 390, colorScheme = 'light', init, initArg, engine, realClock = false, time = MORNING, state } = {}) {
+  const ctx = await (engine ?? browser).newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
     colorScheme, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
   ctx.setDefaultTimeout(8000);
   if (!realClock) await ctx.clock.install({ time });
@@ -1258,6 +1262,230 @@ if (OLD) check('34 A phone with the version 1 app and its service worker gets th
   return `${seen.join('; ')}; then offline`;
 });
 
+/* ---------- Pale Glass: the backdrop, the photo and the sliders, in both engines ---------- */
+let chromeRun;
+/** The installed Google Chrome, opened once. */
+const chrome = () => (chromeRun ??= chromium.launch({ channel: 'chrome', timeout: 30_000 }).catch(e => { throw new Skip(`Google Chrome did not open: ${e.message.split('\n')[0]}`); }));
+const ENGINES = { WebKit: async () => browser, Chrome: chrome };
+const inEach = (name, fn) => { for (const [title, open] of Object.entries(ENGINES)) check(`${name} (${title})`, async t => fn({ ...t, engine: title, device: async o => t.device({ ...o, engine: await open() }) })); };
+
+/** A made-up photo that exists only in memory. `dark`: a black sky, vivid blobs and hard stripes. `turned`: red left, blue right, with EXIF saying rotate 90° clockwise. */
+async function madePhoto(d, kind) {
+  const bytes = Buffer.from(await d.page.evaluate(async kind => {
+    const c = Object.assign(document.createElement('canvas'), kind === 'turned' ? { width: 1200, height: 800 } : { width: 3024, height: 4032 }), g = c.getContext('2d'), { width: w, height: h } = c;
+    if (kind === 'turned') { g.fillStyle = '#e00000'; g.fillRect(0, 0, w / 2, h); g.fillStyle = '#0000e0'; g.fillRect(w / 2, 0, w / 2, h); }
+    else {
+      g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+      for (const [x, y, r, colour] of [[.85, .1, .3, '#ff0066'], [.2, .42, .35, '#0033ff'], [.8, .6, .35, '#ff5a00'], [.25, .85, .3, '#00c853']]) {
+        const b = g.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * w); b.addColorStop(0, colour); b.addColorStop(1, 'transparent'); g.fillStyle = b; g.fillRect(0, 0, w, h);
+      }
+      g.fillStyle = '#fff'; for (let x = 0; x < w; x += 240) g.fillRect(x, h * .5, 60, h * .12);
+    }
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .95));
+    return new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(blob); });
+  }, kind), 'base64');
+  if (kind !== 'turned') return bytes;
+  const tiff = Buffer.from('4d4d002a00000008000101120003000000010006000000000000', 'hex'), exif = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]), size = Buffer.alloc(2); size.writeUInt16BE(exif.length + 2);
+  return Buffer.concat([bytes.subarray(0, 2), Buffer.from('ffe1', 'hex'), size, exif, bytes.subarray(2)]);
+}
+const pickPhoto = async (d, buffer, name = 'made-up.jpg') => {
+  const [chooser] = await Promise.all([d.page.waitForEvent('filechooser'), d.button(/^(Choose|Change) photo$/).tap()]);
+  await chooser.setFiles({ name, mimeType: 'image/jpeg', buffer });
+};
+const hasImage = d => d.page.locator('#bg img').count();
+const usePhoto = async (d, kind = 'dark') => { await d.open('#/settings'); await pickPhoto(d, await madePhoto(d, kind)); await eq('photo shown', () => hasImage(d), 1, 10_000); };
+const look = d => d.page.evaluate(k => JSON.parse(localStorage.getItem(k)), LOOK_KEY);
+const cssVars = d => d.page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--glass-blur', '--glass-alpha', '--bg-pos-y'].map(k => s.getPropertyValue(k).trim()); });
+const slide = (d, label, v) => d.main.getByRole('slider', { name: label }).fill(String(v));
+/** What the photo store holds, read past the app. */
+const inStore = d => d.page.evaluate(() => new Promise((done, fail) => {
+  const open = indexedDB.open('barbell-appearance', 1); open.onerror = () => fail(open.error);
+  open.onsuccess = () => { const get = open.result.transaction('bg').objectStore('bg').get('photo'); get.onsuccess = async () => {
+    open.result.close(); if (!get.result) return done(null);
+    const { type, bytes } = get.result, b = await createImageBitmap(new Blob([bytes], { type })); done({ type, kb: Math.round(bytes.byteLength / 1024), size: `${b.width}x${b.height}` });
+  }; };
+}));
+/** Reads screenshots in a page of its own, so the app's pixels are what was painted and not what the CSS says. */
+async function lab(d) {
+  const page = await d.ctx.newPage();
+  await page.evaluate(() => {
+    window.pixels = async b64 => { const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode(); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0); return g.getImageData(0, 0, c.width, c.height); };
+    const lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+    window.light = (r, g, b) => .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(b);
+  });
+  return page;
+}
+const snap = async d => (await d.page.screenshot({ animations: 'disabled' })).toString('base64');
+
+/** Contrast of every visible text against the pixels really painted behind and right beside its letters: the worst pixel counts.
+    One screenshot has the text and one does not. Where they differ is a letter. Shadows stay in both. */
+async function contrast(d, page, layer) {
+  const items = await d.page.evaluate(layer => {
+    const probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--ink-3)'; const faint = getComputedStyle(probe).color; probe.remove();
+    const root = document.querySelector(layer), out = [], head = root.querySelector('.sheet-head')?.getBoundingClientRect().bottom ?? 0;
+    const add = (el, r, text, colour) => {
+      if (r.width < 2 || r.height < 2 || r.top < 0 || r.bottom > innerHeight || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.slide:has(:disabled)')) return;
+      if (!el.closest('.sheet-head') && r.top < head) return;
+      const where = layer !== 'main' ? layer : el.closest('.top, main > .back') ? 'header' : !el.closest('.card, .loose') ? 'on the backdrop' : el.closest('button, input, select, textarea, .badge, .notice, .tag, .seg') ? 'controls' : 'panels';
+      out.push({ where, text: text.trim().replace(/\s+/g, ' ').slice(0, 30), box: [r.left, r.top, r.width, r.height], colour: colour.match(/[\d.]+/g).slice(0, 3).map(Number) });
+    };
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) {
+      const el = n.parentElement; if (!n.data.trim() || el.closest('option, datalist')) continue;
+      const range = document.createRange(); range.selectNodeContents(n);
+      for (const r of range.getClientRects()) add(el, r, n.data, getComputedStyle(el).color);
+    }
+    for (const el of root.querySelectorAll('input:not([type=range]), select, textarea')) add(el, el.getBoundingClientRect(), el.value || el.placeholder || '', el.value || el.tagName === 'SELECT' ? getComputedStyle(el).color : faint);
+    return out;
+  }, layer);
+  const aside = layer === 'main' ? await d.page.addStyleTag({ content: '.tabs, #toast { visibility: hidden !important; }' }) : null, withText = await snap(d);
+  const blank = await d.page.addStyleTag({ content: `${layer} *, ${layer} *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }` }), without = await snap(d);
+  for (const tag of [blank, aside]) await tag?.evaluate(e => e.remove());
+  return page.evaluate(async ([a, b, items]) => {
+    const A = await pixels(a), B = await pixels(b), W = A.width, H = A.height;
+    const letter = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return false; const i = (y * W + x) * 4; return Math.abs(A.data[i] - B.data[i]) + Math.abs(A.data[i + 1] - B.data[i + 1]) + Math.abs(A.data[i + 2] - B.data[i + 2]) > 90; };
+    return items.map(({ where, text, box, colour }) => {
+      const [x0, y0, w, h] = box.map(v => Math.round(v * 2)), ink = light(...colour); let ratio = 99;
+      for (let y = Math.max(0, y0); y < Math.min(H, y0 + h); y++) for (let x = Math.max(0, x0); x < Math.min(W, x0 + w); x++) {
+        if (![[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([p, q]) => letter(x + p, y + q))) continue;
+        const i = (y * W + x) * 4, back = light(B.data[i], B.data[i + 1], B.data[i + 2]);
+        ratio = Math.min(ratio, (Math.max(ink, back) + .05) / (Math.min(ink, back) + .05));
+      }
+      return { where, text, ratio };
+    }).filter(r => r.ratio < 99);
+  }, [withText, without, items]);
+}
+/** Every kind of screen, scrolled from top to bottom, plus both sheets and the tab bar. */
+async function worstContrast(d) {
+  const page = await lab(d), all = [], note = async (screen, layer) => all.push(...(await contrast(d, page, layer)).map(r => ({ ...r, screen })));
+  const down = async screen => {
+    for (let y = 0; ; y += 600) { const at = await d.page.evaluate(y => { scrollTo(0, y); return [scrollY, document.documentElement.scrollHeight - innerHeight]; }, y); await note(screen, 'main'); await note(screen, '.tabs'); if (at[0] >= at[1] - 1) return; }
+  };
+  await d.open(); await d.quick('Meal', 'Eggs', 420); await d.set('Snatch from floor', 1).tap(); await d.status('Live'); await d.ctx.clock.fastForward(10_000);
+  await down('Today');
+  await d.button('+ Meal').tap(); await d.sheet.waitFor(); await d.button('Add', d.sheet).tap(); await note('meal sheet', 'dialog'); await d.button('Cancel', d.sheet).tap();
+  await d.button('Edit', d.hero).tap(); await d.sheet.waitFor(); await note('editor', 'dialog'); await d.button('Cancel', d.sheet).tap();
+  await d.session(4, 'A'); await d.main.getByLabel('Pain (0–10)').selectOption('4'); await d.main.getByRole('button', { name: /warm-up/ }).tap(); await down('Workout Detail');
+  await d.tab('Workouts'); await d.button('+ New Workout').waitFor(); await down('Workouts');
+  await d.openPlan(); await d.week(4); await down('Plan');
+  await d.tab('Log'); await d.button('Log meal').waitFor(); await down('Log');
+  await d.open('#/settings'); await d.button('Reset sliders').waitFor(); await down('Settings');
+  await page.close();
+  const worst = {}; for (const r of all) if (!(r.ratio >= worst[r.where]?.ratio)) worst[r.where] = r;
+  return { count: all.length, worst, low: all.filter(r => r.ratio < 4.5) };
+}
+const spelled = ({ count, worst }) => `${count} texts; worst ${Object.entries(worst).map(([where, r]) => `${where} ${r.ratio.toFixed(2)} ("${DAYS.test(r.text) ? 'the date' : r.text}", ${r.screen})`).join(', ')}`;
+const legible = async d => { const r = await worstContrast(d); ok(r.count > 300, `only ${r.count} texts were measured`); ok(!r.low.length, `${r.low.length} under 4.5: ${[...new Set(r.low.sort((a, b) => a.ratio - b.ratio).map(l => `${l.ratio.toFixed(2)} ${l.where} "${l.text}" on ${l.screen}`))].slice(0, 30).join(' | ')}; ${spelled(r)}`); return spelled(r); };
+
+const SCREENS = [['today', '#/today'], ['plan', '#/plan/4'], ['workout-detail', '#/workout/plan-w4-a'], ['log', '#/log'], ['settings', '#/settings']];
+const keepShot = async (d, name) => { await mkdir(PHOTO_OUT, { recursive: true }); await d.page.screenshot({ path: path.join(PHOTO_OUT, name), animations: 'disabled' }); };
+
+inEach('48 Pale Glass is the look on a light and a dark phone, edge to edge', async t => {
+  const light = await t.device(), dark = await t.device({ colorScheme: 'dark' }), page = await lab(light); let n = 0;
+  for (const [name, hash] of SCREENS) {
+    const shots = [];
+    for (const d of [light, dark]) { await d.open(hash); await d.main.getByRole('heading').first().waitFor(); shots.push(await snap(d)); }
+    const apart = await page.evaluate(async ([a, b]) => { const A = (await pixels(a)).data, B = (await pixels(b)).data; let m = 0; for (let i = 0; i < A.length; i++) m = Math.max(m, Math.abs(A[i] - B[i])); return m; }, shots);
+    ok(apart <= 2, `${name} differs by ${apart} of 255 on a dark phone`); n++;
+    const wide = await light.page.evaluate(() => document.documentElement.scrollWidth); ok(wide === 390, `${name} is ${wide} px wide`);
+    await keepShot(light, `${t.engine}-${name}.png`.toLowerCase());
+  }
+  const s = await light.page.evaluate(() => { const b = document.querySelector('#bg'), r = b.getBoundingClientRect(), css = getComputedStyle(b); return { box: [r.x, r.y, r.width, r.height], css: [css.position, css.zIndex, css.pointerEvents], theme: [...document.querySelectorAll('meta[name=theme-color]')].map(m => m.content), images: document.images.length, glass: ['.card', '.tabs'].map(q => getComputedStyle(document.querySelector(q)).backdropFilter) }; });
+  same('backdrop', s, { box: [0, 0, 390, 844], css: ['fixed', '-1', 'none'], theme: ['#d9e2ee'], images: 0, glass: Array(2).fill('blur(10px) saturate(1.35)') });
+  return `${n} screens the same on both, 390 px wide; the backdrop covers 390x844`;
+});
+
+inEach('49 Sliders change the glass live, are kept, and never touch the workouts', async t => {
+  const d = await t.device(); await d.open(); await d.set('Snatch from floor', 1).tap(); await d.open('#/settings');
+  const raw = () => d.page.evaluate(k => localStorage.getItem(k), KEY), before = await raw(), labels = () => d.main.locator('.slide output').allInnerTexts();
+  same('defaults', [await cssVars(d), await labels(), await look(d)], [['10px', '0.6', '50%'], ['10 px', '60%', '50%'], null]);
+  ok(await d.main.getByRole('slider', { name: 'Photo position' }).isDisabled(), 'the position slider works without a photo');
+  const glass = () => d.main.locator('.card').first().evaluate(e => { const s = getComputedStyle(e); return [s.backdropFilter, s.backgroundColor]; });
+  await slide(d, 'Blur', 24); await slide(d, 'Panel opacity', 85);
+  const want = [['24px', '0.85', '50%'], ['24 px', '85%', '50%']]; same('live', [await cssVars(d), await labels()], want);
+  same('panel', await glass(), ['blur(24px) saturate(1.35)', 'rgba(255, 255, 255, 0.85)']);
+  await d.page.reload(); await eq('after reload', async () => [await cssVars(d), await labels()], want); await eq('the panel after reload', glass, ['blur(24px) saturate(1.35)', 'rgba(255, 255, 255, 0.85)']);
+  same('stored', await look(d), { blur: 24, opacity: 85, posY: 50, hasPhoto: false });
+  await d.button('Reset sliders').tap(); same('reset', await cssVars(d), ['10px', '0.6', '50%']);
+  // A real drag, not a set value.
+  const box = await d.main.getByRole('slider', { name: 'Blur' }).boundingBox(); await d.page.mouse.move(box.x + box.width * 10 / 28, box.y + 22); await d.page.mouse.down(); await d.page.mouse.move(box.x + box.width - 2, box.y + 22, { steps: 5 }); await d.page.mouse.up();
+  await eq('dragged to the end', async () => (await labels())[0], '28 px');
+  for (const [bad, vars] of [['{"blur":999,"opacity":-5,"posY":"x","hasPhoto":"yes"}', ['28px', '0.4', '50%']], ['not JSON', ['10px', '0.6', '50%']], ['null', ['10px', '0.6', '50%']], ['[]', ['10px', '0.6', '50%']]]) {
+    await d.page.evaluate(([k, v]) => localStorage.setItem(k, v), [LOOK_KEY, bad]); await d.page.reload(); await eq(`stored ${bad}`, () => cssVars(d), vars);
+  }
+  ok(await raw() === before, 'the workout record changed'); await d.tab('Today'); await eq('sets', d.done, `1 of ${SETS} done`);
+  return 'blur 24, opacity 85 live and after reload; dragged to 28; reset; bad stored values fall back; the workout record is byte for byte the same';
+});
+
+/** Counts object URLs that were made and not given back. */
+const countUrls = () => { window.urls = new Set(); const make = URL.createObjectURL, drop = URL.revokeObjectURL; URL.createObjectURL = b => { const u = make.call(URL, b); urls.add(u); return u; }; URL.revokeObjectURL = u => { urls.delete(u); drop.call(URL, u); }; };
+
+inEach('50 A chosen photo stays on the phone, fills the screen, survives a reload and can be removed', async t => {
+  const d = await t.device({ init: countUrls }), page = await lab(d), sent = []; d.page.on('request', r => r.method() !== 'GET' && sent.push(r.url()));
+  await d.open(); await d.set('Snatch from floor', 1).tap(); await d.open('#/settings');
+  const raw = () => d.page.evaluate(k => localStorage.getItem(k), KEY), before = await raw(), urls = () => d.page.evaluate(() => window.urls.size), plain = await snap(d);
+  await d.main.getByLabel(/^Snatch/).fill('199'); // typed and not saved
+  ok(!await d.button('Remove photo').isVisible(), 'Remove photo is offered without a photo');
+  const big = await madePhoto(d, 'dark'); await pickPhoto(d, big); await eq('shown', () => hasImage(d), 1, 10_000); await d.button('Remove photo').waitFor(); await d.button('Change photo').waitFor();
+  ok(await d.main.getByLabel(/^Snatch/).inputValue() === '199', 'choosing a photo wiped a half-typed max');
+  const held = await inStore(d); same('stored size', [held.type, held.size], ['image/jpeg', '1200x1600']);
+  // Corners of the screen: beside the header, in the gutter, and under the tab bar.
+  const far = async () => page.evaluate(async ([a, b]) => { const A = await pixels(a), B = await pixels(b); return Object.fromEntries([['header', 700, 30], ['gutter', 10, 900], ['tab bar', 60, 1670], ['panel', 400, 262]].map(([k, x, y]) => { const i = (y * A.width + x) * 4; return [k, Math.max(...[0, 1, 2].map(c => Math.abs(A.data[i + c] - B.data[i + c])))]; })); }, [plain, await snap(d)]);
+  const seen = await far(); for (const [k, v] of Object.entries(seen)) ok(v > 25, `the photo does not show at the ${k}: ${JSON.stringify(seen)}`);
+  same('image box', await d.page.locator('#bg img').evaluate(e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.x, r.y, r.width, r.height, s.objectFit, s.objectPosition]; }), [0, 0, 390, 844, 'cover', '50% 50%']);
+  await d.page.reload(); await eq('after reload', () => hasImage(d), 1); await eq('object URLs', urls, 1);
+
+  const stripes = async () => { await d.open('#/log'); await d.button('Log meal').waitFor(); return snap(d); }, middle = await stripes(), seenAt = {};
+  for (const y of [0, 100]) {
+    await d.open('#/settings'); await slide(d, 'Photo position', y); const box = await d.page.locator('#bg img').evaluate(e => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom - innerHeight)]; });
+    ok(await stripes() !== middle, `position ${y}% moved nothing`); seenAt[y] = box;
+  }
+  ok(seenAt[0][0] === 0 && seenAt[0][1] > 100 && seenAt[100][1] === 0 && seenAt[100][0] < -100, `position does not reach the ends: ${JSON.stringify(seenAt)}`);
+  await d.page.reload(); await eq('position after reload', async () => (await look(d)).posY, 100);
+
+  await d.open('#/settings'); await d.button('Reset sliders').tap(); await eq('Reset sliders keeps the photo', () => hasImage(d), 1); await eq('photo flag', async () => (await look(d)).hasPhoto, true);
+  await pickPhoto(d, Buffer.from('this is no photo')); await d.main.getByRole('status').filter({ hasText: "couldn't be opened" }).waitFor(); same('after a bad file', [await hasImage(d), await inStore(d)], [1, held]);
+  await pickPhoto(d, await madePhoto(d, 'turned')); await eq('changed', async () => (await inStore(d)).size, '800x1200', 10_000); await d.button('Change photo').and(d.page.locator(':enabled')).waitFor(); await eq('object URLs after a change', urls, 1);
+  const turned = await d.page.locator('#bg img').evaluate(e => { const c = Object.assign(document.createElement('canvas'), { width: 2, height: 2 }), g = c.getContext('2d'); g.drawImage(e, 0, 0, 2, 2); return [[0, 0], [0, 1]].map(p => { const [r, , b] = g.getImageData(...p, 1, 1).data; return r > b ? 'red' : 'blue'; }); });
+  same('EXIF orientation, top then bottom', turned, ['red', 'blue']);
+
+  await d.button('Remove photo').tap(); await eq('removed', () => hasImage(d), 0); same('store and URLs', [await inStore(d), await urls(), (await look(d)).hasPhoto], [null, 0, false]);
+  await d.page.reload(); await eq('still removed after reload', () => hasImage(d), 0); await d.button('Choose photo').waitFor(); await d.page.evaluate(() => scrollTo(0, 0)); same('back to the gradient', await page.evaluate(async ([a, b]) => { const A = (await pixels(a)).data, B = (await pixels(b)).data; return Math.max(...[700 + 30 * 780, 10 + 900 * 780].map(i => Math.abs(A[i * 4] - B[i * 4]))) <= 2; }, [plain, await snap(d)]), true);
+  ok(await raw() === before, 'the workout record changed'); ok(!sent.length, `sent something: ${sent}`);
+  return `${Math.round(big.length / 1024)} KB 3024x4032 kept as ${held.kb} KB ${held.size}; seen at ${Object.keys(seen).join(', ')}; position 0 and 100% reach the edges; EXIF turned; a bad file changes nothing; 1 object URL with a photo, 0 after; nothing sent`;
+});
+
+inEach('51 Without IndexedDB, or with the photo gone from it, the app says so and carries on', async t => {
+  const none = await t.device({ init: () => Object.defineProperty(window, 'indexedDB', { value: undefined }) }); await none.open('#/settings');
+  await pickPhoto(none, await madePhoto(none, 'turned')); const note = none.main.getByRole('status').filter({ hasText: "couldn't store" }); await note.waitFor(); same('no photo', [await hasImage(none), await look(none)], [0, null]); await none.button('Choose photo').waitFor();
+  await none.page.evaluate(k => localStorage.setItem(k, '{"hasPhoto":true}'), LOOK_KEY); await none.page.reload(); await none.main.getByRole('status').filter({ hasText: "couldn't be loaded" }).waitFor(); await none.tab('Today'); await eq('app runs', none.title, HERO);
+  const lost = await t.device(); await usePhoto(lost, 'turned'); await lost.page.evaluate(() => new Promise(r => { const o = indexedDB.open('barbell-appearance'); o.onsuccess = () => { const tx = o.result.transaction('bg', 'readwrite'); tx.objectStore('bg').clear(); tx.oncomplete = () => { o.result.close(); r(); }; }; }));
+  await lost.page.reload(); await eq('flag cleared', async () => (await look(lost)).hasPhoto, false); await lost.button('Choose photo').waitFor();
+  return `"${await (async () => { await none.open('#/settings'); await pickPhoto(none, await madePhoto(none, 'turned')); await note.waitFor(); return note.innerText(); })()}"; a missing photo falls back to the gradient`;
+});
+
+inEach('52 Text is at least 4.5:1 on the default backdrop', async t => legible(await t.device()));
+inEach('53 Text is at least 4.5:1 over a black and vivid photo', async t => {
+  const d = await t.device(); await usePhoto(d);
+  for (const [name, hash] of SCREENS) { await d.open(hash); await d.main.getByRole('heading').first().waitFor(); await keepShot(d, `${t.engine}-photo-${name}.png`.toLowerCase()); }
+  await d.open('#/settings'); await d.main.getByRole('region', { name: 'Background' }).evaluate(e => e.scrollIntoView({ block: 'center' })); await keepShot(d, `${t.engine}-photo-background-controls.png`.toLowerCase());
+  await d.open(); await d.button('+ Meal').waitFor(); await d.button('+ Meal').tap(); await d.sheet.waitFor(); await keepShot(d, `${t.engine}-photo-sheet.png`.toLowerCase());
+  return legible(d);
+});
+
+inEach('54 The blur is really painted', async t => {
+  const d = await t.device(); await usePhoto(d); const page = await lab(d), steps = {};
+  // One empty panel over the hard stripes. The steepest step between neighbouring pixels says how sharp they still are.
+  await d.page.evaluate(() => { document.querySelector('main').innerHTML = '<section class="card" style="position:fixed;left:40px;top:440px;width:310px;height:70px;margin:0"></section>'; });
+  for (const blur of [0, 10, 28]) {
+    await d.page.evaluate(b => document.documentElement.style.setProperty('--glass-blur', `${b}px`), blur);
+    steps[blur] = await page.evaluate(async a => { const A = await pixels(a); let m = 0; for (let x = 120; x < 660; x++) { const i = (950 * A.width + x) * 4; m = Math.max(m, Math.abs(A.data[i + 1] - A.data[i + 5])); } return m; }, await snap(d));
+  }
+  if (t.engine === 'WebKit' && steps[28] === steps[0]) throw new Skip(`Playwright's WebKit accepts backdrop-filter but does not paint it: steepest step ${JSON.stringify(steps)} at 0, 10 and 28 px`);
+  ok(steps[0] > 30 && steps[10] < steps[0] / 3 && steps[28] <= steps[10], `not blurred: steepest step ${JSON.stringify(steps)}`);
+  return `steepest step between pixels in a panel over hard stripes: ${Object.entries(steps).map(([b, v]) => `${v} at ${b} px`).join(', ')}`;
+});
+
 if (OUT) check('21 Screenshots', async t => {
   const files = [], shot = async (d, name) => { files.push(name); await d.page.screenshot({ path: path.join(OUT, name), animations: 'disabled' }); };
   const settle = async d => { await d.ctx.clock.fastForward(7000); await d.page.getByRole('status').filter({ visible: true }).waitFor({ state: 'hidden' }); };
@@ -1273,7 +1501,7 @@ if (OUT) check('21 Screenshots', async t => {
     await d.openPlan(); await d.week(4); await full(d, name('plan-week-4')); await d.week(14); await full(d, name('plan-week-14'));
     await d.tab('Workouts'); await d.button('+ New Workout').waitFor(); await full(d, name('workouts'));
     await d.tab('Log'); await d.button('Training note').tap(); await d.button('Jerk lockout solid').tap(); await d.button('Meal', d.main).tap(); await settle(d); await top(d); await shot(d, name('log'));
-    await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap(); await d.button('Save maxes').waitFor(); await shot(d, name('maxes'));
+    await d.tab('Today'); await d.main.getByRole('link', { name: 'Settings and backup' }).tap(); await d.button('Save maxes').waitFor(); await shot(d, name('maxes')); await d.main.getByRole('region', { name: 'Background' }).evaluate(e => e.scrollIntoView({ block: 'center' })); await shot(d, name('background')); await top(d);
     await d.tab('Today'); await d.hero.getByRole('link', { name: HERO }).tap(); await eq('Detail', d.h1, HERO); await shot(d, name('workout-detail'));
     for (const [z, m] of [['Gray', 10], ['Blue', 20], ['Green', 30], ['Yellow', 25], ['Red', 5]]) await d.main.getByLabel(`${z} zone minutes`).fill(String(m));
     for (const [k, v] of [['MEPs', '260'], ['Avg HR', '131'], ['Peak HR', '176'], ['Session notes', 'Snatch bar path good. Jerk lockout solid.']]) await d.main.getByLabel(k).fill(v);
@@ -1315,7 +1543,7 @@ check('33 Nothing personal in any tracked or new file', async () => {
 const browser = await webkit.launch({ timeout: 30_000 });
 const finish = async code => {
   if (OUT) await writeFile(path.join(OUT, 'report.txt'), lines.join('\n') + '\n');
-  await Promise.race([browser.close(), sleep(5000)]);
+  await Promise.race([Promise.all([browser.close(), chromeRun?.then(b => b.close()).catch(() => {})]), sleep(5000)]);
   process.exit(code);
 };
 setTimeout(() => { say('FAIL  watchdog: the run took over 15 minutes'); finish(2); }, 900_000).unref();

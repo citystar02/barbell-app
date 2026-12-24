@@ -5,7 +5,7 @@ Personal Olympic lifting tracker for iPhone Safari. It is a static site with no 
 - **Publish directory:** `docs/`. All paths are relative, so it works under a subpath such as GitHub Pages `/repo/`.
 - **Run locally:** `npm start`, then open http://localhost:8080.
 - **Install the test browser once:** `npm run verify:install`.
-- **Verify:** `npm run verify`. It drives the app in WebKit at 390x844 and writes screenshots and `report.txt` to `verification/`.
+- **Verify:** `npm run verify`. It drives the app in WebKit at 390x844 and writes screenshots and `report.txt` to `verification/`. The Pale Glass checks also run in Google Chrome, because Playwright's WebKit does not paint `backdrop-filter`. Screens over the made-up test photo go to `node_modules/.photo-shots/` and are never committed.
 - **Regenerate icons:** `/usr/bin/python3 scripts/make-icons.py` (needs Pillow).
 
 ## Plan and weights
@@ -19,3 +19,10 @@ Personal Olympic lifting tracker for iPhone Safari. It is a static site with no 
 ## Data
 
 All data is one object in localStorage under `barbell-tracker:v1`. `normalize()` in `docs/app.js` defines its shape and checks everything loaded or imported. A plan session is stored only once it changes.
+
+## Background
+
+Settings has a background photo and three sliders: blur, panel opacity and photo position. They are kept apart from the workouts and are not part of a backup.
+
+- The sliders are in localStorage under `barbell-appearance:v1`.
+- The photo is scaled down to 1600 px and kept in IndexedDB: database `barbell-appearance`, store `bg`, key `photo`, as `{ type, bytes }`. It never leaves the device.
