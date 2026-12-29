@@ -8,7 +8,6 @@ const startApp = () => {
     yellow: ['Yellow', '80–89%'], red: ['Red', '90–100%'],
   };
   const ZK = Object.keys(ZONES);
-  const MEP_RATE = { gray: 1, blue: 2, green: 3, yellow: 4, red: 4 }; // MEPs per minute
   const STATUSES = ['scheduled', 'live', 'completed'];
   /** What a load is measured in: a percentage of one of the five maxes, a bare percentage, or a weight. */
   const MAXES = { snatch: 'Snatch', cj: 'Clean & Jerk', back: 'Back Squat', front: 'Front Squat', deadlift: 'Conventional Deadlift' };
@@ -19,7 +18,6 @@ const startApp = () => {
     .find(([re]) => re.test(name))?.[1] ?? '%';
   const MEALS = [['Chicken & rice bowl', 650], ['Protein shake', 220], ['Greek yogurt', 150], ['Eggs & oats', 480],
     ['Turkey sandwich', 430], ['Salmon & potatoes', 590], ['Banana & peanut butter', 290]];
-  const BURNS = [['Lifting session', 420, 75], ['Walk', 130, 30], ['Easy row', 210, 20], ['Bike', 260, 30], ['Resting burn, full day', 1900, 0]];
   const NOTES = ['Felt strong, snatch bar path good', 'Jerk lockout solid', 'Missed forward, stay over the bar',
     'Legs heavy, cut a set', 'Slept badly, kept it easy', 'Knees and wrists fine'];
   const LIFTS = ['Snatch', 'Power Snatch', 'Hang Snatch', 'Snatch Pull', 'Clean & Jerk', 'Clean', 'Power Clean', 'Clean Pull',
@@ -185,6 +183,7 @@ const startApp = () => {
       zones: Object.fromEntries(ZK.map(z => [z, int(w.zones?.[z], 0, 600)])),
       meps: int(w.meps, 0, 9999), avgHr: int(w.avgHr, 0, 250), peakHr: int(w.peakHr, 0, 250),
       readiness: int(w.readiness, 1, 5), pain: int(w.pain, 0, 10), sample: w.sample === true,
+      warm: [...new Set((Array.isArray(w.warm) ? w.warm : []).map(k => text(k, 160)).filter(Boolean))].slice(0, 40), // warm-up items checked off, by name
     };
   }
   function normEntry(e) {
@@ -263,7 +262,6 @@ const startApp = () => {
   const elapsed = w => w.accMs + (w.status === 'live' ? Math.max(0, Date.now() - w.startedAt) : 0);
   const setCount = w => ({ done: sum(w.lifts, l => l.done.filter(Boolean).length), total: sum(w.lifts, l => l.sets) });
   const zoneMin = w => sum(ZK, z => w.zones[z]);
-  const zoneMeps = w => sum(ZK, z => (w.zones[z] || 0) * MEP_RATE[z]);
   const trained = w => (elapsed(w) >= 60000 ? Math.round(elapsed(w) / 60000) : zoneMin(w) || (w.status === 'completed' ? w.duration || 0 : 0));
   /** Working weight in lb, rounded like the spreadsheet: MROUND(percent x full max, 5). */
   const target = l => (l.load === null ? null : l.unit === 'lb' ? l.load : MAXES[l.unit] ? Math.floor(l.load * S.maxes[l.unit] / 500 + 0.5 + 1e-9) * 5 : null);
@@ -272,13 +270,30 @@ const startApp = () => {
   const rx = l => `${esc(`${l.sets}×${l.reps}${percent(l)}`)}${weight(l) ? ` · <b>${weight(l)}</b>` : ''}`;
   /** Ramp rows carry one weight per set in their cue, such as "70%×3, 80%×2". Older saved copies have an x. */
   const ramp = l => (l.cue.match(/\d+%[x×]\d+/g) || []).map(m => { const [load, reps] = m.split(/%[x×]/); return `${weight({ ...l, load: Number(load) })} ×${reps}`; }).join(', ');
-  function perSide(l) {
-    const lb = target(l);
-    if (ramp(l) || !MAXES[l.unit] || lb === null || lb < 45) return '';
+  /** Plates for one side of a 45 lb bar, heaviest first. */
+  function platesFor(lb) {
     let rest = (lb - 45) / 2;
     const plates = [];
     for (const p of [45, 35, 25, 10, 5, 2.5]) while (rest >= p) { plates.push(p); rest -= p; }
     return plates.length ? `Each side ${plates.join(' + ')}` : 'Empty bar';
+  }
+  function perSide(l) {
+    const lb = target(l);
+    return ramp(l) || !MAXES[l.unit] || lb === null || lb < 45 ? '' : platesFor(lb);
+  }
+  /** Warm-up sets for a percentage lift: the plan's ladder for its working percentage, below the working weight. A range such as "82–85%" uses its low end. */
+  function rampSets(l) {
+    if (l.load === null || !MAXES[l.unit]) return null;
+    const at = load => target({ ...l, load }), ladder = PLAN.warmups.ladders.find(x => !x.under || l.load < x.under);
+    const working = Math.min(...(l.cue.match(/\d+(?=%[x×]\d)/g) || [l.load]).map(p => at(Number(p)))); // a ramp row starts at its lightest set
+    const sets = [];
+    let dropped = false;
+    for (const step of ladder.steps) {
+      const [label, reps] = step.split(' ×'), lb = label === 'bar' ? 45 : Math.max(45, at(parseInt(label.replace('~', ''), 10)));
+      if (lb >= working) dropped = true;
+      else if (lb > (sets.at(-1)?.lb ?? 0)) sets.push({ lb, reps, label: label === 'bar' ? '' : label, plates: platesFor(lb) });
+    }
+    return { sets, dropped, note: ladder.note ?? '', working };
   }
   const effort = l => l.zone || (l.rpe === null ? 'gray' : l.rpe <= 5.5 ? 'blue' : l.rpe <= 7 ? 'green' : l.rpe <= 8 ? 'yellow' : 'red');
   const effortText = l => [l.rpe !== null && `RPE ${l.rpe}`, l.zone && `${ZONES[l.zone][0]} zone, ${ZONES[l.zone][1]} max HR`].filter(Boolean).join(', ');
@@ -307,7 +322,7 @@ const startApp = () => {
   }
   function dayTotals(day) {
     const e = S.entries.filter(x => x.day === day);
-    return { in: sum(e, x => x.type === 'meal' && x.kcal), out: sum(e, x => x.type === 'burn' && x.kcal), min: sum(e, x => x.min) };
+    return { in: sum(e, x => x.type === 'meal' && x.kcal), out: sum(e, x => x.type === 'burn' && x.kcal) };
   }
   const stopClock = w => { w.accMs = elapsed(w); w.startedAt = null; };
   /** Only one session runs at a time. Returns true if another one had to be paused. */
@@ -316,28 +331,35 @@ const startApp = () => {
     for (const o of live) { stopClock(o); o.status = 'scheduled'; }
     return live.length > 0;
   }
-  function setStatus(w, to) {
-    if (w.status === to) return;
-    const from = w.status, before = { status: from, date: w.date };
-    if (from === 'live') stopClock(w);
-    if (to === 'live') {
-      pauseOthers(w);
-      w.startedAt = Date.now();
-    }
-    if (from === 'scheduled' && to === 'live') { w.date = dayKey(); S.todayId = w.id; }
-    if (to === 'completed') w.date ??= dayKey();
-    w.status = to;
+  function startClock(w) {
+    pauseOthers(w);
+    if (w.status === 'scheduled') { w.date = dayKey(); S.todayId = w.id; }
+    w.status = 'live'; w.startedAt = Date.now();
     save(); render();
-    if (to === 'completed') {
-      const next = planOf(w.id) && nextPlanSession(), msg = next ? `Done. Next: ${next.title}` : 'Session done';
-      if (from === 'live') toast(msg, 'Log burn', () => entrySheet('burn', { text: 'Lifting session', min: trained(w) || '' }));
-      else toast(msg, 'Undo', () => { Object.assign(w, before); save(); render(); });
-    }
-    if (to === 'scheduled' && from === 'live') toast('Timer paused. Tap Live to resume.');
+  }
+  /** Puts back what a stop or a reset changed. A clock that was running goes on as if it never stopped. */
+  function restore(id, before) {
+    const w = own(id);
+    if (before.status === 'live') pauseOthers(w);
+    Object.assign(w, before); save(); render();
+  }
+  const clockState = ({ status, date, startedAt, accMs }) => ({ status, date, startedAt, accMs });
+  function finishSession(w) {
+    const before = clockState(w);
+    stopClock(w); w.status = 'completed'; w.date ??= dayKey();
+    save(); render();
+    const next = planOf(w.id) && nextPlanSession();
+    toast(next ? `Done. Next: ${next.title}` : 'Session done', 'Undo', () => restore(w.id, before));
+  }
+  function resetTimer(w) {
+    const before = clockState(w);
+    if (w.status === 'live') w.status = 'scheduled';
+    w.startedAt = null; w.accMs = 0;
+    save(); render(); toast('Timer reset', 'Undo', () => restore(w.id, before));
   }
   function makeToday(w) {
     if (w.status === 'completed') {
-      w = normWorkout({ ...structuredClone(w), id: uid(), status: 'scheduled', accMs: 0, zones: {}, meps: null, avgHr: null, peakHr: null, readiness: null, pain: null, notes: '', sample: false,
+      w = normWorkout({ ...structuredClone(w), id: uid(), status: 'scheduled', accMs: 0, zones: {}, meps: null, avgHr: null, peakHr: null, readiness: null, pain: null, notes: '', sample: false, warm: [],
         lifts: w.lifts.map(l => ({ ...l, done: [], missedReps: null })) });
       S.workouts.push(w);
     }
@@ -376,54 +398,102 @@ const startApp = () => {
   /** Plan sessions belong to a rotation, so their dates never name a weekday. */
   const sessionDate = (w, o) => fmtDate(w.date, planOf(w.id) ? { month: o?.month ?? 'short', day: 'numeric' } : o);
 
-  let showExtras = false, warmOpen = null; // warmOpen: id of the session whose warm-up is unfolded
-  function warmPanel(w, plan) {
-    const { intro, primer, trim, ladders, rest, templates } = PLAN.warmups, t = templates[plan.warmupCode];
-    const first = w.lifts.find(l => l.load !== null && MAXES[l.unit]), match = first && ladders.find(l => !l.under || first.load < l.under);
-    const bar = s => /^barbell/i.test(s[0]);
-    const rows = (list, named) => `<ul class="rows">${list.map(([part, drill, dose, cue]) => `<li><span class="name">${esc(drill)}</span><span class="rx num">${esc(dose)}</span>${named || cue ? `<span class="hint">${esc([named && part, cue].filter(Boolean).join(': '))}</span>` : ''}</li>`).join('')}</ul>`;
-    const steps = list => `<p class="steps num">${list.map(s => `<span>${esc(s)}</span>`).join(' → ')}</p>`;
-    return `<div id="warmup-panel" class="warm" role="region" aria-label="Warm-up">
-      <p class="hint"><b>${esc(t.title)}.</b>${t.ramp ? '' : ` ${esc(intro)}`}</p>
-      <h3>Prep</h3>${rows(t.steps.filter(s => !bar(s)), true)}
-      <h3>Tendon &amp; joint primer</h3><p class="hint">${esc(`${primer.time}, ${primer.when}`)}</p><ul class="rows">${primer.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
-      ${t.steps.some(bar) ? `<h3>Barbell complex</h3>${t.ladders ? `<p class="hint trim${plan.week >= 8 && plan.week <= 13 ? ' now' : ''}">${esc(trim)}</p>` : ''}${rows(t.steps.filter(bar))}` : ''}
-      <h3>Ramp-up sets</h3>${t.ladders ? `<ul class="ladders">${ladders.map(l => `<li ${l === match ? 'aria-current="true"' : ''}><b>${esc(l.label)}</b>${l === match ? `<span class="hint">For ${esc(first.name)} @ ${first.load}%</span>` : ''}${steps(l.steps)}${l.note ? `<p class="hint">${esc(l.note)}</p>` : ''}</li>`).join('')}</ul><p class="hint">${esc(rest)}</p>` : ''}
-      ${t.ramp ? steps(t.ramp) : ''}${t.note ? `<p class="hint">${esc(t.note)}</p>` : ''}</div>`;
-  }
-  function warmLine(w, plan, full) {
-    if (!full || !PLAN.warmups?.templates[plan.warmupCode]) return `<p class="warmup">${esc(plan.warmup)}</p>`;
-    const open = warmOpen === w.id;
-    return `<button class="btn wide warm-btn" data-act="warmup" data-fk="warmup" aria-expanded="${open}" aria-controls="warmup-panel"><span>${esc(plan.warmup)}</span>${CHEV}</button>${open ? warmPanel(w, plan) : ''}`;
-  }
-  function sessionBlock(w, full) {
-    const c = setCount(w), live = w.status === 'live';
-    const status = live ? `<span class="timer num" data-timer="${esc(w.id)}" role="timer" aria-label="Elapsed time">${clock(elapsed(w))}</span>`
-      : `<span class="timer idle num">${w.accMs ? `${clock(w.accMs)} ${w.status === 'completed' ? 'total' : 'paused'}` : w.status === 'completed' ? 'Session done' : 'Ready to lift'}</span>`;
-    const plan = planOf(w.id), extras = plan && !full ? w.lifts.filter(l => l.load === null).length : 0;
-    return `<div data-w="${esc(w.id)}">
-      ${seg('Session status', 'status', [['scheduled', 'Scheduled'], ['live', (live ? '<span class="dot"></span>' : '') + 'Live'], ['completed', 'Completed']], w.status)}
-      <div class="status-line">${status}<span class="count num">${c.done} of ${c.total} done</span></div>
-      <div class="progress" role="progressbar" aria-label="Sets completed" aria-valuemin="0" aria-valuemax="${c.total}" aria-valuenow="${c.done}">
-        ${w.lifts.map(l => `<div class="grp z-${effort(l)}" style="flex:${l.sets}">${l.done.map(d => `<i class="${d ? 'on' : ''}"></i>`).join('')}</div>`).join('')}
-      </div>
-      ${plan ? warmLine(w, plan, full) : ''}
-      <div>${w.lifts.map((l, i) => (extras && l.load === null && !showExtras ? '' : `<div class="lift z-${effort(l)}">
-        <h3>${esc(l.name)}</h3>
-        <div class="lift-top"><span class="rx num">${rx(l)}</span>${effortText(l) ? `<span class="zone">${effortText(l)}</span>` : ''}</div>
-        ${ramp(l) ? `<p class="hint num">${ramp(l)}</p>` : ''}
-        ${full && perSide(l) ? `<p class="hint num">${perSide(l)}</p>` : ''}${full && l.cue ? `<p class="hint">${esc(l.cue)}</p>` : ''}
-        <div class="plates">${l.done.map((d, j) => `<button class="plate num ${popped === `${w.id}-${i}-${j}` ? 'pop' : ''}" role="checkbox" aria-checked="${d}"
-          aria-label="${esc(l.name)} set ${j + 1}" data-act="set" data-i="${i}" data-j="${j}" data-fk="set-${i}-${j}">${d ? TICK : j + 1}</button>`).join('')}
-          ${l.sets > 1 ? `<button class="all" data-act="all" data-i="${i}" data-fk="all-${i}" aria-label="${l.done.every(Boolean) ? 'Clear' : 'Check'} all ${esc(l.name)} sets">${l.done.every(Boolean) ? 'Clear' : 'All'}</button>` : ''}
-        </div>${full ? `<label class="missed"><span>Missed reps</span><input class="num" type="number" inputmode="numeric" min="0" max="99" data-miss="${i}" value="${l.missedReps ?? ''}" placeholder="0" aria-label="${esc(l.name)} missed reps"></label>` : ''}</div>`)).join('') || '<p class="muted" style="padding:14px 0">No lifts yet. Tap Edit to add some.</p>'}</div>
-      ${extras ? `<button class="btn wide" data-act="extras" data-fk="extras" aria-expanded="${showExtras}">${showExtras ? 'Hide' : 'Show'} accessory work (${extras})</button>` : ''}
-    </div>`;
+  /* The session: a clock pinned to the top, then the warm-up, the lifts, the accessory circuit and the finisher. Today and Workout Detail share it. */
+  /** How wide the digits are, in em. The clock sizes itself to the room beside its button. */
+  const clockEms = s => (s.length - s.split(':').length + 1) * 0.63 + (s.split(':').length - 1) * 0.3;
+  function clockPanel(w) {
+    const live = w.status === 'live', time = clock(elapsed(w)), state = live ? 'Running' : w.status === 'completed' ? 'Finished' : w.accMs ? 'Paused' : 'Ready to lift';
+    return `<div class="clock" data-w="${esc(w.id)}"><div><p class="clock-state">${live ? '<span class="dot"></span>' : ''}${state}</p>
+      <div class="clock-time num" role="timer" aria-label="Session clock" data-timer="${esc(w.id)}" style="--ems:${clockEms(time)}">${time}</div></div>
+      <button class="btn primary" data-act="clock" data-fk="clock">${live ? 'Finish' : 'Start'}</button></div>`;
   }
 
-  const meter = (label, v, goal, unit, cls = '') => `<div class="meter ${cls}"><span>${label}</span>
-    <div class="track"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div>
-    <span class="val num">${n0(v)} <span>/ ${n0(goal)}${unit}</span></span></div>`;
+  /** The warm-up as [part, hint, items], each item as [key, dose, cue]. The primer comes before the complex, as the plan's intro says. */
+  function warmParts(plan) {
+    const t = PLAN.warmups?.templates[plan?.warmupCode];
+    if (!t) return [];
+    const { primer, trim } = PLAN.warmups, parts = [];
+    for (const [part, ...item] of t.steps) {
+      if (parts.at(-1)?.[0] !== part) parts.push([part, part === 'Barbell complex' && t.ladders && plan.week >= 8 && plan.week <= 13 ? trim : '', []]);
+      parts.at(-1)[2].push(item);
+    }
+    const at = parts.findIndex(p => p[0] === 'Barbell complex');
+    parts.splice(at < 0 ? parts.length : at, 0, ['Tendon & joint primer', `${primer.time}, ${primer.when}`, primer.items.map(i => [i])]);
+    return parts;
+  }
+  const warmKeys = w => warmParts(planOf(w.id)).flatMap(p => p[2].map(i => i[0]));
+  const warmDone = w => warmKeys(w).every(k => w.warm.includes(k));
+  const warmShown = new Map(); // session id: folded or unfolded by hand
+  const warmOpen = w => warmShown.get(w.id) ?? (undone(w) && !warmDone(w));
+  function warmPanel(w, full) {
+    const plan = planOf(w.id), parts = warmParts(plan);
+    if (!parts.length) return '';
+    const open = warmOpen(w), done = warmDone(w), t = PLAN.warmups.templates[plan.warmupCode];
+    let n = 0;
+    return `<section class="card warm" data-w="${esc(w.id)}" aria-label="Warm-up">
+      <div class="warm-head"><h3 class="card-title">${done ? `${TICK}Warm-up done` : 'Warm-up'}</h3>
+        <button class="fold" data-act="warm-fold" data-fk="warm-fold" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} warm-up">${CHEV}</button></div>
+      ${open ? `<div class="warm-sub"><p class="hint">${esc(plan.warmup)}</p><button class="btn" data-act="warm-all" data-fk="warm-all">${done ? 'Clear all' : 'Mark all done'}</button></div>
+      ${full && t.ladders ? `<p class="hint">${esc(PLAN.warmups.intro)}</p>` : ''}
+      ${parts.map(([part, hint, items]) => `<h4>${esc(part)}</h4>${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
+        <ul class="checks">${items.map(([key, dose, cue]) => `<li><button class="check" role="checkbox" aria-checked="${w.warm.includes(key)}" aria-label="${esc(key)}" data-act="warm" data-k="${esc(key)}" data-fk="warm-${n++}">
+          <span class="box">${TICK}</span><span class="name">${esc(key)}</span>${dose || cue ? `<span class="hint">${dose ? `<b class="num">${esc(dose)}</b> ` : ''}${esc(cue)}</span>` : ''}</button></li>`).join('')}</ul>`).join('')}
+      ${t.note ? `<p class="hint warm-note">${esc(t.note)}</p>` : ''}` : ''}</section>`;
+  }
+
+  const rampOpen = new Set(); // `${session id}-${lift}` whose warm-up sets are unfolded
+  function rampPeek(w, l, i, full) {
+    const r = PLAN.warmups && rampSets(l);
+    if (!r) return '';
+    const open = rampOpen.has(`${w.id}-${i}`), name = esc(`${l.name} warm-up sets`), test = planOf(w.id)?.warmupCode === 'WU-T';
+    return `<button class="peek" data-act="ramp" data-i="${i}" data-fk="ramp-${i}" aria-expanded="${open}" aria-controls="ramp-${i}" aria-label="${name}">Warm-up sets${CHEV}</button>
+      ${open ? `<div class="ramp-box" id="ramp-${i}">${r.sets.length ? `<ul class="ramp num" aria-label="${name}">${r.sets.map(s => `<li><b>${s.lb} lb</b> <span>×${s.reps}</span> <span>${esc(s.label)}</span> <span>${s.plates}</span></li>`).join('')}</ul>` : '<p class="hint">The bar is your working weight. No ramp needed.</p>'}
+        ${[r.sets.length && r.dropped && `Left out: steps at or above the ${r.working} lb working weight.`, r.note, full && r.sets.length > 1 && PLAN.warmups.rest, test && 'Test day: the ramp singles are already listed as lifts. Use this only if you need more.'].filter(Boolean).map(h => `<p class="hint">${esc(h)}</p>`).join('')}</div>` : ''}`;
+  }
+  const setPlate = (w, l, i, d, j) => `<button class="plate num ${popped === `${w.id}-${i}-${j}` ? 'pop' : ''}" role="checkbox" aria-checked="${d}"
+    aria-label="${esc(l.name)} set ${j + 1}" data-act="set" data-i="${i}" data-j="${j}" data-fk="set-${i}-${j}">${d ? TICK : j + 1}</button>`;
+  const missedField = (l, i) => `<label class="missed"><span>Missed reps</span><input class="num" type="number" inputmode="numeric" min="0" max="99" data-miss="${i}" value="${l.missedReps ?? ''}" placeholder="0" aria-label="${esc(l.name)} missed reps"></label>`;
+  const effortTag = l => (effortText(l) ? `<span class="zone">${effortText(l)}</span>` : '');
+  function liftRow(w, [l, i], full) {
+    return `<div class="lift z-${effort(l)}"><h3>${esc(l.name)}</h3>
+      <div class="lift-top"><span class="rx num">${rx(l)}</span>${effortTag(l)}</div>
+      ${ramp(l) ? `<p class="hint num">${ramp(l)}</p>` : ''}
+      ${full && perSide(l) ? `<p class="hint num">${perSide(l)}</p>` : ''}${full && l.cue ? `<p class="hint">${esc(l.cue)}</p>` : ''}
+      ${rampPeek(w, l, i, full)}
+      <div class="plates">${l.done.map((d, j) => setPlate(w, l, i, d, j)).join('')}
+        ${l.sets > 1 ? `<button class="all" data-act="all" data-i="${i}" data-fk="all-${i}" aria-label="${l.done.every(Boolean) ? 'Clear' : 'Check'} all ${esc(l.name)} sets">${l.done.every(Boolean) ? 'Clear' : 'All'}</button>` : ''}
+      </div>${full ? missedField(l, i) : ''}</div>`;
+  }
+
+  /** Lifts with a load, accessories for the circuit, and conditioning to finish. Each as [lift, its place in the workout]. */
+  function split(w) {
+    const main = [], circuit = [], finisher = [];
+    w.lifts.forEach((l, i) => (l.load !== null ? main : /\bconditioning\b|\bzone 2\b/i.test(l.name) ? finisher : circuit).push([l, i]));
+    return { main, circuit, finisher };
+  }
+  /** Round r is set r of every accessory that has one, so old per-set ticks need no conversion. */
+  const inRound = (w, r) => split(w).circuit.map(([l]) => l).filter(l => l.sets > r);
+  const repsText = l => (/^[\d–-]+$/.test(l.reps) ? `${l.reps} rep${l.reps === '1' ? '' : 's'}` : l.reps);
+  function circuitPanel(w, circuit, full) {
+    const rounds = Array.from({ length: Math.max(...circuit.map(([l]) => l.sets)) }, (_, r) => inRound(w, r)), next = rounds.findIndex((ls, r) => !ls.every(l => l.done[r]));
+    return `<section class="card" data-w="${esc(w.id)}" aria-label="Accessory circuit"><h3 class="card-title">Accessory circuit</h3>
+      <p class="hint">${plural(rounds.length, 'round')}${circuit.length > 1 ? ', moves back to back. Tap a round when it is done.' : '. Tap a round when it is done.'}</p>
+      <div class="rounds">${rounds.map((ls, r) => {
+        const n = ls.filter(l => l.done[r]).length, all = n === ls.length;
+        return `<button class="round ${r === next ? 'next' : ''}" role="checkbox" aria-checked="${all ? 'true' : n ? 'mixed' : 'false'}" data-act="round" data-r="${r}" data-fk="round-${r}" aria-label="${esc(`Round ${r + 1}: ${ls.map(l => `${l.name} ${repsText(l)}`).join(', ')}`)}">
+          <span class="plate num ${popped === `${w.id}-r${r}` ? 'pop' : ''}">${all ? TICK : r + 1}</span>
+          <span class="moves"><b>Round ${r + 1}</b>${ls.map(l => `<span class="move"><span class="num">${esc(repsText(l))}</span><span>${esc(l.name)}${l.done[r] && !all ? TICK : ''}</span></span>`).join('')}</span></button>`;
+      }).join('')}</div>
+      ${full ? circuit.map(([l, i]) => `<div class="lift z-${effort(l)}"><h4>${esc(l.name)}</h4><div class="lift-top"><span class="rx num">${rx(l)}</span>${effortTag(l)}</div>${l.cue ? `<p class="hint">${esc(l.cue)}</p>` : ''}${missedField(l, i)}</div>`).join('') : ''}</section>`;
+  }
+  const finisherPanel = (w, finisher, full) => `<section class="card" data-w="${esc(w.id)}" aria-label="Finisher">${finisher.map(([l, i]) => `<div class="finisher z-${effort(l)}">
+    <div class="plates">${l.done.map((d, j) => setPlate(w, l, i, d, j)).join('')}</div><div class="body"><p class="label">Finisher</p><h3>${esc(l.name)}</h3>${effortTag(l)}${full && l.cue ? `<p class="hint">${esc(l.cue)}</p>` : ''}</div><b class="num">${esc(repsText(l))}</b></div>`).join('')}</section>`;
+  function sessionPanels(w, full) {
+    const { main, circuit, finisher } = split(w);
+    return `${clockPanel(w)}${warmPanel(w, full)}
+      ${main.length || !w.lifts.length ? `<section class="card" data-w="${esc(w.id)}" aria-label="Lifts">${main.map(x => liftRow(w, x, full)).join('') || '<p class="muted">No lifts yet. Tap Edit to add some.</p>'}</section>` : ''}
+      ${circuit.length ? circuitPanel(w, circuit, full) : ''}${finisher.length ? finisherPanel(w, finisher, full) : ''}`;
+  }
 
   function entryRow(e) {
     const time = new Date(e.ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -436,28 +506,23 @@ const startApp = () => {
 
   /* ---------- views ---------- */
   function viewToday() {
-    const w = todayWorkout(), t = dayKey(), d = dayTotals(t), net = d.in - d.out, plan = w && planOf(w.id), extra = optionalSession();
+    const w = todayWorkout(), t = dayKey(), plan = w && planOf(w.id), extra = optionalSession();
     const finished = all().filter(x => x.date === t && !undone(x));
     const next = S.workouts.filter(x => !planOf(x.id) && x.date > t && x.status === 'scheduled').sort((a, b) => a.date.localeCompare(b.date))[0];
     return `<header class="top"><div><h1>Today</h1><p class="date">${fmtDate(t, { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
       <a class="icon-btn" href="#/settings" aria-label="Settings and backup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></a></header>
-    ${finished.length ? `<section class="card list" aria-label="Done today">${finished.map(x => `<a class="item done-row" href="#/workout/${encodeURIComponent(x.id)}">${TICK}<span class="body title">${esc(x.title)} done</span><span class="muted">Log effort</span>${CHEV}</a>`).join('')}</section>` : ''}
-    ${w ? `<section class="card" aria-label="Today's workout">
-      <a class="hero-head" href="#/workout/${encodeURIComponent(w.id)}"><h2>${esc(w.title)}</h2>${CHEV}</a>
-      <p class="meta">${badge(w)} ${[plan && PLAN.weeks[plan.week - 1].block, w.duration && `${w.duration} min planned`, plural(w.lifts.length, plan ? 'exercise' : 'lift'), w.date && w.date < t && w.status === 'live' && `started ${sessionDate(w)}`].filter(Boolean).join(', ')}</p>
-      ${sessionBlock(w)}
-      <div class="row" style="margin-top:6px"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
-      <a class="btn" href="#/workout/${encodeURIComponent(w.id)}">Log effort</a>
+    ${finished.length ? `<section class="card list" aria-label="Done today">${finished.map(x => `<a class="item done-row" href="#/workout/${encodeURIComponent(x.id)}">${TICK}<span class="body title">${esc(x.title)} done</span><span class="muted">Details</span>${CHEV}</a>`).join('')}</section>` : ''}
+    ${w ? `<section aria-label="Today's workout">
+      <div class="card session-head"><a class="hero-head" href="${link(w)}"><h2>${esc(w.title)}</h2>${CHEV}</a>
+      <p class="meta">${badge(w)} ${[plan && PLAN.weeks[plan.week - 1].block, w.duration && `${w.duration} min planned`, plural(w.lifts.length, plan ? 'exercise' : 'lift'), w.date && w.date < t && w.status === 'live' && `started ${sessionDate(w)}`].filter(Boolean).join(', ')}</p></div>
+      ${sessionPanels(w)}
+      <div class="row"><button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button>
+      <a class="btn" href="${link(w)}">Details</a>
       <button class="btn" data-act="new-workout" aria-label="Add new workout">+ New</button></div></section>`
     : `<section class="card stack"><h2>No workout today</h2>
       ${next ? `<p class="muted">Next up ${fmtDate(next.date)}: ${esc(next.title)}</p><button class="btn primary" data-act="make-today" data-id="${esc(next.id)}">Do it today</button>` : '<p class="muted">Add a session to start tracking sets.</p>'}
       <button class="btn" data-act="new-workout">+ New Workout</button></section>`}
-    ${extra ? `<section class="card list" aria-label="Optional session"><a class="item" href="${link(extra)}"><div class="body"><div class="title">${esc(extra.title)}</div><div class="sub">${esc(extra.lifts[0]?.name)}</div></div>${badge(extra)}${CHEV}</a></section>` : ''}
-    <section class="card" aria-label="Calories in and out">
-      <div class="net"><b class="num">${net < 0 ? '−' : ''}${n0(Math.abs(net))}</b><span class="muted">kcal ${net < 0 ? 'net deficit' : net > 0 ? 'net surplus' : 'net'}</span></div>
-      <div class="meters">${meter('Calories In', d.in, S.goals.in, '')}${meter('Calories Out', d.out, S.goals.out, '', 'ember')}${meter('Active Minutes', d.min, S.goals.min, ' min', 'ember')}</div>
-      <div class="row"><button class="btn primary" data-act="quick" data-v="meal">+ Meal</button><button class="btn primary" data-act="quick" data-v="burn">+ Burn</button></div>
-    </section>`;
+    ${extra ? `<section class="card list" aria-label="Optional session"><a class="item" href="${link(extra)}"><div class="body"><div class="title">${esc(extra.title)}</div><div class="sub">${esc(extra.lifts[0]?.name)}</div></div>${badge(extra)}${CHEV}</a></section>` : ''}`;
   }
 
   const link = w => `#/workout/${encodeURIComponent(w.id)}`;
@@ -508,15 +573,6 @@ const startApp = () => {
     <p class="hint loose" style="padding:0 4px">Weights are a percentage of your full max, rounded to the nearest 5 lb.</p>`;
   }
 
-  const zoneBar = w => {
-    const total = zoneMin(w);
-    return `<div class="status-line" style="margin-top:0"><h2 style="font-size:20px">MyZone effort</h2><span class="count num">${n0(total)} min</span></div>
-      <div class="zonebar" role="img" aria-label="${ZK.map(z => `${ZONES[z][0]} ${w.zones[z] || 0} minutes`).join(', ')}">${ZK.filter(z => w.zones[z]).map(z => `<i class="z-${z}" style="flex:${w.zones[z]}"></i>`).join('')}</div>`;
-  };
-  const mepHint = w => {
-    const e = zoneMeps(w);
-    return e && e !== w.meps ? `<button class="btn wide" data-act="fill-meps">Use ${n0(e)} MEPs from zone minutes</button>` : '';
-  };
   const numField = (label, f, v, ph = '') => `<label class="field"><span>${label}</span><input type="number" inputmode="numeric" min="0" data-f="${f}" value="${v ?? ''}" placeholder="${ph}"></label>`;
 
   const choice = (label, f, v, lo, hi, ends) => `<label class="field"><span>${label}</span><select data-f="${f}"><option value="">–</option>${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n =>
@@ -533,19 +589,16 @@ const startApp = () => {
     const back = isToday ? ['#/today', 'Today'] : plan ? [`#/plan/${plan.week}`, `Week ${plan.week}`] : ['#/workouts', 'Workouts'];
     return `<header class="top"><a class="back" href="${back[0]}">${BACK}${back[1]}</a>
       <button class="btn" data-act="edit-workout" data-id="${esc(w.id)}">Edit</button></header>
-    <section class="card"><h1 style="font-size:25px;line-height:1.15;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere">${esc(w.title)}</h1>
+    <section class="card session-head"><h1 style="font-size:25px;line-height:1.15;letter-spacing:-.02em;text-wrap:balance;overflow-wrap:anywhere">${esc(w.title)}</h1>
       <p class="meta">${badge(w)} ${[plan && PLAN.weeks[plan.week - 1].block, w.date && sessionDate(w, { weekday: 'long', month: 'long', day: 'numeric' }), w.duration && `${w.duration} min planned`].filter(Boolean).join(', ')}</p>
-      ${plan?.brief ? `<p class="hint" style="margin-bottom:14px">${esc(plan.brief)}</p>` : ''}${differs(w) ? '<p class="notice" style="margin-bottom:14px">This saved session differs from the current plan. Reset to the plan to load the current one.</p>' : ''}${sessionBlock(w, true)}
-      ${w.accMs && w.status !== 'live' ? `<button class="btn wide" data-act="reset-timer" data-id="${esc(w.id)}">Reset timer</button>` : ''}</section>
+      ${plan?.brief ? `<p class="hint">${esc(plan.brief)}</p>` : ''}${differs(w) ? '<p class="notice">This saved session differs from the current plan. Reset to the plan to load the current one.</p>' : ''}</section>
+    ${sessionPanels(w, true)}
     <section class="card" data-detail="${esc(w.id)}" aria-label="How you feel"><h2 style="font-size:20px;margin-bottom:10px">How you feel</h2>
       <div class="g2">${choice('Readiness (1–5)', 'readiness', w.readiness, 1, 5, ['low', 'high'])}${choice('Pain (0–10)', 'pain', w.pain, 0, 10, ['none', 'worst'])}</div>
       <p id="pain-note" class="notice" role="status">${painNote(w)}</p></section>
-    <section class="card" data-detail="${esc(w.id)}"><div id="zonebar">${zoneBar(w)}</div>
-      <div class="zones">${ZK.map(z => `<label class="z-${z}">${ZONES[z][0]}<input class="num" type="number" inputmode="numeric" min="0" data-f="z-${z}" value="${w.zones[z] ?? ''}" placeholder="0" aria-label="${ZONES[z][0]} zone minutes"></label>`).join('')}</div>
-      <div class="g3" style="margin:14px 0 10px">${numField('MEPs', 'meps', w.meps)}${numField('Avg HR', 'avgHr', w.avgHr, 'bpm')}${numField('Peak HR', 'peakHr', w.peakHr, 'bpm')}</div>
-      <div id="mephint">${mepHint(w)}</div></section>
     <section class="card" data-detail="${esc(w.id)}"><label class="field"><span>Session notes</span><textarea data-f="notes" maxlength="4000" placeholder="How did it move?">${esc(w.notes)}</textarea></label></section>
-    <div class="stack">${isToday ? '' : `<button class="btn primary" data-act="make-today" data-id="${esc(w.id)}">${w.status === 'completed' ? 'Repeat this today' : "Set as today's workout"}</button>`}
+    <div class="stack">${w.accMs || w.status === 'live' ? `<button class="btn" data-act="reset-timer" data-id="${esc(w.id)}">Reset timer</button>` : ''}
+      ${isToday ? '' : `<button class="btn primary" data-act="make-today" data-id="${esc(w.id)}">${w.status === 'completed' ? 'Repeat this today' : "Set as today's workout"}</button>`}
       ${plan ? saved(id) ? `<button class="btn danger" data-act="del-workout" data-id="${esc(w.id)}">Reset to the plan</button>` : ''
         : `<button class="btn danger" data-act="del-workout" data-id="${esc(w.id)}">Delete workout</button>`}</div>`;
   }
@@ -638,23 +691,20 @@ const startApp = () => {
   /* ---------- sheets ---------- */
   const sheet = $('#sheet');
   let editing = null; // { kind: 'entry' | 'workout', ... }
-  function openSheet(title, form, body, saveLabel = 'Save') {
-    sheet.innerHTML = `<form data-form="${form}" novalidate><div class="sheet-head"><button type="button" data-act="close">Cancel</button><h2 id="sheet-title" tabindex="-1" autofocus>${title}</h2><button>${saveLabel}</button><p class="problem" role="alert"></p></div><div class="stack">${body}</div></form>`;
+  function openSheet(title, form, body) {
+    sheet.innerHTML = `<form data-form="${form}" novalidate><div class="sheet-head"><button type="button" data-act="close">Cancel</button><h2 id="sheet-title" tabindex="-1" autofocus>${title}</h2><button>Save</button><p class="problem" role="alert"></p></div><div class="stack">${body}</div></form>`;
     if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
   }
   /** A toast would sit behind the modal sheet, so say it inside. */
   const problem = msg => { $('.problem', sheet).textContent = msg; };
-  function entrySheet(type, vals = {}, id = null) {
+  function entrySheet({ id, type, ...vals }) {
     editing = { kind: 'entry', type, id };
-    const presets = type === 'meal' ? MEALS : type === 'burn' ? BURNS : [];
-    openSheet(`${id ? 'Edit' : 'Add'} ${type}`, 'entry', `
-      ${!id && presets.length ? `<div class="chips">${presets.map(([n, k, m], i) => `<button type="button" class="chip" data-act="preset" data-v="${type}" data-i="${i}">${esc(n)}<b class="num">${n0(k)}</b>${m ? ` <span class="hint">${m} min</span>` : ''}</button>`).join('')}</div>` : ''}
+    openSheet(`Edit ${type}`, 'entry', `
       <label class="field"><span>${type === 'note' ? 'Note' : 'Name'}</span>${type === 'note' ? `<textarea name="text" maxlength="1000">${esc(vals.text)}</textarea>`
         : `<input name="text" maxlength="200" autocomplete="off" value="${esc(vals.text)}" placeholder="${type === 'meal' ? 'Chicken & rice bowl' : 'Lifting session'}">`}</label>
       ${type === 'note' ? '' : `<div class="${type === 'burn' ? 'g2' : ''}"><label class="field"><span>Calories</span><input name="kcal" type="number" inputmode="numeric" min="0" value="${esc(vals.kcal)}" placeholder="kcal"></label>
-      ${type === 'burn' ? `<label class="field"><span>Active minutes</span><input name="min" type="number" inputmode="numeric" min="0" value="${esc(vals.min)}" placeholder="min"></label>` : ''}</div>`}
-      ${type === 'burn' && !id ? '<p class="hint">Net only counts what you log here. Add resting burn once a day for a true deficit.</p>' : ''}`, id ? 'Save' : 'Add');
+      ${type === 'burn' ? `<label class="field"><span>Active minutes</span><input name="min" type="number" inputmode="numeric" min="0" value="${esc(vals.min)}" placeholder="min"></label>` : ''}</div>`}`);
   }
   function saveEntry(form) {
     const f = new FormData(form), { type, id } = editing;
@@ -666,7 +716,6 @@ const startApp = () => {
     if (type === 'burn' && kcal === null && !min) return problem('Add calories or active minutes');
     const data = { text: txt || (type === 'meal' ? 'Meal' : 'Activity'), kcal, min };
     sheet.close();
-    if (!id) return addEntry(type, data);
     const e = S.entries.find(x => x.id === id);
     if (e) { Object.assign(e, normEntry({ ...e, ...data })); save(); render(); }
   }
@@ -716,6 +765,7 @@ const startApp = () => {
     const old = editing.id && byId(editing.id);
     const edited = { title, date: d.date, duration: d.duration, notes: d.notes, lifts, sample: false };
     const w = normWorkout(old ? { ...old, ...edited } : edited);
+    rampOpen.clear(); // lifts may have moved
     if (old) S.workouts[S.workouts.indexOf(own(old.id))] = w;
     else {
       S.workouts.push(w);
@@ -802,8 +852,24 @@ const startApp = () => {
     save();
     toast(msg, 'Undo', () => { S[list].splice(i, 0, gone); save(); render(); });
   }
+  /** A finished warm-up folds away, and the lifts move up under the clock. */
+  function checkWarm(el, next) {
+    const w = log(el.closest('[data-w]').dataset.w), was = warmDone(w);
+    w.warm = next(w);
+    const finished = !was && warmDone(w);
+    warmShown.set(w.id, !finished);
+    save(); render();
+    if (finished) { $('.warm').scrollIntoView({ block: 'start' }); $('.fold').focus({ preventScroll: true }); }
+  }
+  const DOUBLE_TAP_MS = 500;
+  let clockTap = -Infinity;
   const ACTIONS = {
-    status: el => setStatus(own(el.closest('[data-w]').dataset.w), el.dataset.v),
+    clock(el, e) {
+      if (e.timeStamp - clockTap < DOUBLE_TAP_MS) return; // the button has already changed, so a double tap would start and finish at once
+      clockTap = e.timeStamp;
+      const w = own(el.closest('[data-w]').dataset.w);
+      w.status === 'live' ? finishSession(w) : startClock(w);
+    },
     set(el) {
       const w = log(el.closest('[data-w]').dataset.w), { i, j } = el.dataset, d = w.lifts[i].done;
       d[j] = !d[j]; popped = d[j] ? `${w.id}-${i}-${j}` : null;
@@ -821,23 +887,25 @@ const startApp = () => {
       removeWithUndo('workouts', el.dataset.id, plan ? 'Back to the plan' : 'Workout deleted');
       plan ? render() : go('#/workouts');
     },
-    warmup(el) { const { w } = el.closest('[data-w]').dataset; warmOpen = warmOpen === w ? null : w; render(); },
-    extras() { showExtras = !showExtras; render(); },
-    'reset-maxes'() { setMaxes(PLAN.maxes, 'Maxes reset'); },
-    'reset-timer'(el) { const w = byId(el.dataset.id), ms = w.accMs; w.accMs = 0; save(); render(); toast('Timer reset', 'Undo', () => { w.accMs = ms; save(); render(); }); },
-    'fill-meps'(el) {
-      const w = log(el.closest('[data-detail]').dataset.detail);
-      w.meps = zoneMeps(w); save(); $('[data-f=meps]').value = w.meps; $('#mephint').innerHTML = '';
+    round(el) {
+      const w = log(el.closest('[data-w]').dataset.w), r = Number(el.dataset.r), moves = inRound(w, r), to = !moves.every(l => l.done[r]);
+      for (const l of moves) l.done[r] = to;
+      popped = to ? `${w.id}-r${r}` : null;
+      save(); render();
     },
+    ramp(el) { const key = `${el.closest('[data-w]').dataset.w}-${el.dataset.i}`; if (!rampOpen.delete(key)) rampOpen.add(key); render(); },
+    warm(el) { const { k } = el.dataset; checkWarm(el, w => (w.warm.includes(k) ? w.warm.filter(x => x !== k) : [...w.warm, k])); },
+    'warm-all': el => checkWarm(el, w => (warmDone(w) ? [] : warmKeys(w))),
+    'warm-fold'(el) { const w = byId(el.closest('[data-w]').dataset.w); warmShown.set(w.id, !warmOpen(w)); render(); },
+    'reset-maxes'() { setMaxes(PLAN.maxes, 'Maxes reset'); },
+    'reset-timer': el => resetTimer(own(el.dataset.id)),
     'add-lift'() { readWorkoutSheet().lifts.push({ name: '', sets: 3, reps: '3', load: '', unit: '%', zone: null, rpe: '', done: [] }); drawWorkoutSheet(); },
     'rm-lift'(el) { readWorkoutSheet().lifts.splice(el.dataset.i, 1); drawWorkoutSheet(); },
-    quick: el => entrySheet(el.dataset.v),
     preset(el) {
-      if (sheet.open) sheet.close();
-      const type = el.dataset.v, p = { meal: MEALS, burn: BURNS, note: NOTES }[type][el.dataset.i];
-      addEntry(type, type === 'note' ? { text: p } : { text: p[0], kcal: p[1], min: p[2] });
+      const type = el.dataset.v, p = { meal: MEALS, note: NOTES }[type][el.dataset.i];
+      addEntry(type, type === 'note' ? { text: p } : { text: p[0], kcal: p[1] });
     },
-    'edit-entry'(el) { const e = S.entries.find(x => x.id === el.dataset.id); entrySheet(e.type, e, e.id); },
+    'edit-entry'(el) { entrySheet(S.entries.find(x => x.id === el.dataset.id)); },
     'del-entry'(el) { removeWithUndo('entries', el.dataset.id, 'Entry deleted'); render(); },
     mode(el) { dropMic(); draft.mode = el.dataset.v; if (Speech) micNote = ''; render(); },
     mic: () => (rec ? stopMic() : startMic()),
@@ -861,7 +929,7 @@ const startApp = () => {
 
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
-    if (el) ACTIONS[el.dataset.act]?.(el);
+    if (el) ACTIONS[el.dataset.act]?.(el, e);
     else if (e.target === sheet && editing?.kind === 'entry') sheet.close(); // backdrop tap
   });
   document.addEventListener('submit', e => {
@@ -902,12 +970,10 @@ const startApp = () => {
     if (box && d.f) {
       const w = log(box.dataset.detail);
       if (!w) return;
-      if (d.f.startsWith('z-')) w.zones[d.f.slice(2)] = int(el.value, 0, 600);
-      else if (d.f === 'notes') w.notes = el.value;
-      else w[d.f] = int(el.value, 0, { meps: 9999, readiness: 5, pain: 10 }[d.f] ?? 250);
+      if (d.f === 'notes') w.notes = el.value;
+      else w[d.f] = int(el.value, 0, { readiness: 5, pain: 10 }[d.f]);
       save();
       if (d.f === 'pain') $('#pain-note').textContent = painNote(w);
-      else if (d.f !== 'notes' && d.f !== 'readiness') { $('#zonebar').innerHTML = zoneBar(w); $('#mephint').innerHTML = mepHint(w); }
     } else if (el.closest('[data-goals]')) {
       const v = int(el.value, 1, d.f === 'min' ? 1440 : 20000);
       if (v !== null) { S.goals[d.f] = v; save(); }
@@ -919,7 +985,10 @@ const startApp = () => {
   /* ---------- lifecycle ---------- */
   const busy = () => sheet.open || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   function tick() {
-    for (const el of $$('[data-timer]')) { const w = byId(el.dataset.timer); if (w) el.textContent = clock(elapsed(w)); }
+    for (const el of $$('[data-timer]')) {
+      const w = byId(el.dataset.timer), time = w && clock(elapsed(w));
+      if (time && time !== el.textContent) { el.textContent = time; el.style.setProperty('--ems', clockEms(time)); }
+    }
     if (renderedDay !== dayKey() && !busy()) render(); // midnight rollover
   }
   setInterval(tick, 1000);

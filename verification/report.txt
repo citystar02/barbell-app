@@ -1,30 +1,30 @@
-Barbell verify, WebKit 27.2, 2026-12-24T23:49:19.935Z, app sha256 c63930bd6311
+Barbell verify, WebKit 27.2, 2026-12-29T15:54:08.187Z, app sha256 55f3f867aa2c
 PASS  1 Today hero shows the planned session: Week 4 Day A; Snatch from floor 5×2 @ 73% · 135 lb RPE 7; Hang snatch (above knee) 3×3 @ 68% · 125 lb RPE 6.5; Snatch pull from floor 3×2 @ 86% · 160 lb RPE 7; Back squat 4×4 @ 72% · 220 lb RPE 7
-PASS  2 Sets tick, move the bar, survive reload, untick: 0 > 1 > 2 of 21, reload keeps 2, untick 0, bar redraws each time
-PASS  3 Live timer counts from its start through a restart, Completed stops it: real clock 00:01 after 2.6 s; reopened at 1:02:05; stopped at 1:02:15
-PASS  4 Edit today's workout and add a new one: Snatch from floor 6×2 @ 84% · 155 lb RPE 7; Snatch Pull 4×3 @ 95% · 175 lb Red zone, 90–100% max HR; 1 of 26 done; new "Evening Pulls" saved, hero is now "Evening Pulls"
-PASS  5 Workout Detail saves effort, HR, notes and draws the zone bar: all 9 fields kept; opened past Week 3 Day C; bar Gray 11.1% Blue 22.2% Green 33.3% Yellow 27.8% Red 5.6% for 10/20/30/25/5 min
-PASS  6 + Meal and + Burn do exact arithmetic on Home: {"in":915,"out":1550,"net":-635,"min":80}
-PASS  7 Fast log: preset, typed, text calories, notes, delete, undo: preset 220 + 505 + 410 + 380 = 1515 on Home; 2 notes; delete, undo, delete, reload = 1105
+PASS  2 Sets tick, change colour, survive reload, untick: 0 > 1 > 2 of 15, reload keeps 2, untick 0; rgba(255, 255, 255, 0.62) rgba(20, 28, 50, 0.3) > rgb(31, 154, 74) rgb(31, 154, 74)
+PASS  3 The clock counts from Start through a restart, Finish stops it: real clock 00:01 after 2.6 s; reopened at 1:02:05; stopped at 1:02:15
+PASS  4 Edit today's workout and add a new one: Snatch from floor 6×2 @ 84% · 155 lb RPE 7; Snatch Pull 4×3 @ 95% · 175 lb Red zone, 90–100% max HR; 1 of 20; new "Evening Pulls" saved, hero is now "Evening Pulls"
+PASS  5 Workout Detail saves notes and never touches the effort data stored before: notes kept; 90 zone minutes, 245 MEPs, HR 131 and 176 as stored; opened past Week 3 Day C
+PASS  6 Meals and stored burns add up on the Log tab: 640 + 275 in, 430 + 1,120 out, with their 55 and 25 minutes
+PASS  7 Fast log: preset, typed, text calories, notes, delete, undo: preset 220 + 505 + 410 + 380 = 1515 in; 2 notes; delete, undo, delete, reload = 1105
 PASS  8a Voice missing: note shown, typing works: "Voice entry isn't available in this browser. Type below, or use the mic key on your keyboard."; typed 200 logged
-PASS  8b Voice "chicken bowl 650" fills the fields and logs: fields "chicken bowl" / 650, Home 650
+PASS  8b Voice "chicken bowl 650" fills the fields and logs: fields "chicken bowl" / 650, 650 in
 PASS  8c Voice denied: note shown, no crash, typing works: "Microphone or dictation is off for this app. Type below, or use the mic key on your keyboard."; typed 200 logged
 PASS  9 Workouts tab: lists, weekly totals, new, set as today: 9 then 11 recent, 2 upcoming; week {"sessions":2,"sets":8,"minutes":125,"meps":300}; hero became "Heavy Pulls"
-PASS  10a Export then import into a fresh phone round-trips: share sheet 4050 bytes, download 4050 bytes; identical state, Home 420/130/290/30
+PASS  10a Export then import into a fresh phone round-trips: share sheet 4088 bytes, download 4088 bytes; identical state: calories, a set, a round, a warm-up tick, zone minutes
 PASS  10b Invalid backups are refused and change nothing: refused not JSON, empty, other JSON, array, null, wrong types, truncated
-PASS  10c Hostile backup renders as plain text: v1 and v2 files shown literally on Today, editor, Detail, Workouts, Plan, Log, entry sheet, toast, Settings; 0 injected elements
+PASS  10c Hostile backup renders as plain text: v1 and v2 files shown literally on Today, editor, Detail, ramp sets, circuit, finisher, Workouts, Plan, Log, entry sheet, toast, Settings; 0 injected elements
 PASS  11 Installable on iPhone: manifest, icons, meta, relative paths: touch icon 180x180; manifest icons 192x192, 512x512, 512x512; start_url ./; no absolute paths
 PASS  12 Bottom tabs navigate and mark the current one: Workouts > "Workouts", Log > "Fast log", Today > "Today"
-PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 28 views, 878 controls, shortest 44.0 px, no sideways scroll
+PASS  13 Fits 390 and 320 px, controls at least 44 px tall: 30 views, 1012 controls, shortest 44.0 px, no sideways scroll
 PASS  14 New day starts at zero and keeps yesterday: 700/200 until midnight, then 0/0; Log still shows "Dec 23 700 in, 200 out"
 PASS  15 Opens offline after one visit: server stopped, reloaded twice, sets ticked offline were kept
-PASS  17 Sheet errors are visible and block the save: Add the calories; Add calories or active minutes; Name at least one lift
+PASS  17 Sheet errors are visible and block the save: Add the calories; Add calories or active minutes; Write a note first; Name at least one lift
 PASS  18 Logging while the mic still listens does not refill the form: logged 650 once, form stayed empty
 PASS  19 Calories in text: decimals and several figures: yogurt 12.5 calories = 13; eggs 200 cal and toast 150 cal = 350; Rice bowl 1,200 = 1200
-PASS  20 Setting another workout as today pauses the live one: first session reads 00:05 ten minutes later
+PASS  20 Setting another workout as today pauses the live one: first session reads 00:05, Paused, ten minutes later
 PASS  22 Opens on Week 4 Day A with its weights, whatever the date: 135 lb / 125 lb / 160 lb / 220 lb on 2026-12-23, 2027-01-20, 2026-11-30
-PASS  23 All 185 weights on the plan and on 51 Workout Details: 185 weights on 14 weeks, 185 on 51 Details with matching plates, no others; 154 accessories without a weight
-PASS  24 Accessories have no weight, warm-up is one entry without sets: Chest-supported DB row (upper back) 2×10, Face pull or band pull-apart (posture) 2×15, Pallof press (core) 2×10/side; "Snatch day warm-up, ~15 min incl. ramp sets"
+PASS  23 All 185 weights on the plan and on 51 Workout Details: 185 weights on 14 weeks, 185 on 51 Details with matching plates, no others; 154 accessories without a weight, 24 of them the finisher
+PASS  24 Accessories have no weight, warm-up is one line without sets: Chest-supported DB row (upper back) 2×10, Face pull or band pull-apart (posture) 2×15, Pallof press (core) 2×10/side; "Snatch day warm-up, ~15 min incl. ramp sets"
 PASS  25 Weeks 1 to 3 are completed, week 4 is current: picker 1 completed tick, 2 completed tick, 3 completed tick, 4 current, 5 to do; weeks 1 to 3 read "Completed" without a date, none of them counts as done today
 PASS  26 A new max moves every weight of that lift and nothing else: Snatch 195 moved 56 of 56 snatch rows and no other; kept after reload; reset gives 135
 PASS  27 Blank and absurd maxes are refused and change nothing: refused blank, 0, -230, 44, 1501, blank, 44, 1501, 999999, 1e9; kept 190
@@ -33,19 +33,19 @@ PASS  29 Skipping Day C and picking any session: Week 5 Day A picked past Day C 
 PASS  30 Opening on a version 1 phone keeps what was logged and drops the samples: 8 untouched samples gone, kept 5 workouts and 3 entries; same from a backup file; live timer went on at 30:00
 PASS  31 A version 2 backup carries maxes and progress: maxes 195 and 270, two sessions done, Week 6 Day C picked and one set ticked, all there
 PASS  32 Editing a plan session shows its weight, keeps cues and ticks, and can be reset: 135 lb, typing 8 then 1 gives 15 then 150 lb; 3 ticks and the cue kept; reset gives 135 lb
-PASS  35 A live session always holds Today: Week 4 Day A stayed on Today while live
+PASS  35 A live session holds Today, and only one runs at a time: Week 4 Day A stayed on Today while live; Start and Undo each left one session running
 PASS  36 The plan can be finished with a session skipped: Week 14 done, no jump back to Week 4
 PASS  37 Full or blocked storage never loses what is stored: old data untouched and shown, warning visible, fresh phone still opens
 PASS  38 A new deadlift max moves every deadlift weight, live, and nothing else: 415 moved 19 of 19 deadlift rows (9 Day D, 10 Day C RDL) and no other; Weeks 4–13 RDL read 160, 140, 170, 180, 190, 200, 150, 180, 170, 150 lb at 400; kept after reload; reset gives 280 lb
 PASS  39 Day C is core, Day D is optional and only in weeks 4 to 12: 51 cards: Core on every A, B and C, Optional on the 9 Day D
-PASS  40 Day D is offered but never suggested, and can be picked, started, logged and completed: offered through week 4, skipped by A > B > C > Week 5 Day A, picked, timed 45:00, logged 2 of 10 sets, completed; the core count and hero ignore it
+PASS  40 Day D is offered but never suggested, and can be picked, started, logged and completed: offered through week 4, skipped by A > B > C > Week 5 Day A, picked, timed 45:00, logged a set and a round, completed; the core count and hero ignore it
 PASS  41 Weeks 5 and 10 are active deloads at 70 to 78%: week 5 70–78%, week 10 72–78%, 12 lifts each; RDL 2×8 RPE 5.5 on both Day C
 PASS  42 Week 14 tests one lift a day: TEST: Snatch from floor, best clean single 3×1 @ 100% · 185 lb; TEST: Clean & jerk, best single 3×1 @ 100% · 230 lb; TEST: Back squat, best single 2×1 @ 100% · 305 lb; optional front squat 2×2 @ 78%; 48+ h on the plan and all three days
-PASS  43 The warm-up panel shows the right template, primer, ladder and trim tip: 30 sessions with WU-A, B or C mark the ladder of their first lift, 18 stress the 3-rep trim; WU-T and Day D use their own ramps
+PASS  43 The warm-up leads every session, with every item of its template: 593 items on 51 Details: WU-A 13, WU-B 13, WU-C 13, DL 9, WU-T 3; trim tip on Days A to C of weeks 8 to 13 only
 PASS  44 Readiness, pain and missed reps are optional, kept, cleared, and not repeated: readiness 4, pain 4, missed 2 and 0 kept after reload; note at 4, 10 and 5, not at 0 or 3; "Pain is 4 or higher. Consider swapping the movement. If it is sharp, numb, or doesn't clear after the warm-up, consider consulting a clinician."
 PASS  45 A version 2 phone with four maxes and logged sessions keeps everything: 3 workouts, 2 entries, 4 maxes and the pick kept; deadlift 400; an old week 5 session keeps 62% until it is reset to 72%; same from a backup file
-PASS  46 The offline cache holds every file of the app and replaces the old one: barbell-cache-v5 holds 10 entries: ./, app.js, icons/apple-touch-icon.png, icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, index.html, manifest.json, plan.js, styles.css
-PASS  47 No weekday names or studio words on any screen of the plan: 68 screens: Workouts, Settings, 14 plan weeks, 51 Details with the warm-up open, one of them finished today
+PASS  46 The offline cache holds every file of the app and replaces the old one: barbell-cache-v6 holds 10 entries: ./, app.js, icons/apple-touch-icon.png, icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, index.html, manifest.json, plan.js, styles.css
+PASS  47 No weekday names or studio words on any screen of the plan: 68 screens: Workouts, Settings, 14 plan weeks, 51 Details with the warm-up and a ramp open, one of them finished today
 PASS  48 Pale Glass is the look on a light and a dark phone, edge to edge (WebKit): 5 screens the same on both, 390 px wide; the backdrop covers 390x844
 PASS  48 Pale Glass is the look on a light and a dark phone, edge to edge (Chrome): 5 screens the same on both, 390 px wide; the backdrop covers 390x844
 PASS  49 Sliders change the glass live, are kept, and never touch the workouts (WebKit): blur 24, opacity 85 live and after reload; dragged to 28; reset; bad stored values fall back; the workout record is byte for byte the same
@@ -54,12 +54,21 @@ PASS  50 A chosen photo stays on the phone, fills the screen, survives a reload 
 PASS  50 A chosen photo stays on the phone, fills the screen, survives a reload and can be removed (Chrome): 430 KB 3024x4032 kept as 51 KB 1200x1600; seen at header, gutter, tab bar, panel; position 0 and 100% reach the edges; EXIF turned; a bad file changes nothing; 1 object URL with a photo, 0 after; nothing sent
 PASS  51 Without IndexedDB, or with the photo gone from it, the app says so and carries on (WebKit): "This browser couldn't store the photo. Private browsing or full storage can block it. Nothing changed."; a missing photo falls back to the gradient
 PASS  51 Without IndexedDB, or with the photo gone from it, the app says so and carries on (Chrome): "This browser couldn't store the photo. Private browsing or full storage can block it. Nothing changed."; a missing photo falls back to the gradient
-PASS  52 Text is at least 4.5:1 on the default backdrop (WebKit): 995 texts; worst header 12.74 ("0 of 3 core done", Plan), panels 10.05 ("Weights are a percentage of yo", Plan), controls 6.43 ("Erase everything", Settings), .tabs 6.70 ("Log", Workout Detail), dialog 5.76 ("Add the calories", meal sheet), on the backdrop 6.31 ("Reset to the plan", Workout Detail)
-PASS  52 Text is at least 4.5:1 on the default backdrop (Chrome): 995 texts; worst header 12.49 ("0 of 3 core done", Plan), panels 9.81 ("Weights are a percentage of yo", Plan), controls 6.47 ("Live", Plan), .tabs 12.88 ("Today", Log), dialog 5.93 ("Add the calories", meal sheet), on the backdrop 6.30 ("Reset to the plan", Workout Detail)
-PASS  53 Text is at least 4.5:1 over a black and vivid photo (WebKit): 1005 texts; worst header 6.15 ("0 of 3 core done", Plan), panels 5.92 ("Weights are a percentage of yo", Plan), controls 5.07 ("Completed", Today), .tabs 6.22 ("Workouts", Today), dialog 5.76 ("Add the calories", meal sheet), on the backdrop 5.48 ("Reset to the plan", Workout Detail)
-PASS  53 Text is at least 4.5:1 over a black and vivid photo (Chrome): 1005 texts; worst header 6.06 ("the date", Today), panels 5.83 ("Weights are a percentage of yo", Plan), controls 5.07 ("Completed", Today), .tabs 6.22 ("Workouts", Today), dialog 5.88 ("Add the calories", meal sheet), on the backdrop 5.00 ("420 in, 0 out", Log)
+PASS  52 Text is at least 4.5:1 on the default backdrop (WebKit): 1364 texts; worst header 12.74 ("0 of 3 core done", Plan), panels 10.05 ("Weights are a percentage of yo", Plan), controls 6.43 ("Erase everything", Settings), .tabs 6.70 ("Today", Log), .clock 15.96 ("Running", Today), on the backdrop 6.31 ("Reset to the plan", Workout Detail), dialog 5.91 ("Add the calories", meal sheet)
+PASS  52 Text is at least 4.5:1 on the default backdrop (Chrome): 1362 texts; worst header 12.49 ("0 of 3 core done", Plan), panels 9.81 ("Weights are a percentage of yo", Plan), controls 6.47 ("Live", Plan), .tabs 12.22 ("Today", Workout Detail), .clock 16.97 ("Running", Today), on the backdrop 6.30 ("Reset to the plan", Workout Detail), dialog 5.91 ("Add the calories", meal sheet)
+PASS  53 Text is at least 4.5:1 over a black and vivid photo (WebKit): 1374 texts; worst header 6.15 ("0 of 3 core done", Plan), panels 4.91 ("Resist rotation; slow.", Workout Detail), controls 4.99 ("Raise temp, no fatigue", Workout Detail), .tabs 6.22 ("Workouts", Today), .clock 15.82 ("Ready to lift", Workout Detail), on the backdrop 5.48 ("Reset to the plan", Workout Detail), dialog 5.72 ("Add the calories", meal sheet)
+PASS  53 Text is at least 4.5:1 over a black and vivid photo (Chrome): 1372 texts; worst header 5.99 ("the date", Today), panels 4.97 ("Resist rotation; slow.", Workout Detail), controls 4.99 ("Raise temp, no fatigue", Workout Detail), .tabs 6.22 ("Workouts", Today), .clock 15.83 ("Running", Today), on the backdrop 5.00 ("420 in, 0 out", Log), dialog 5.72 ("Add the calories", meal sheet)
 SKIP  54 The blur is really painted (WebKit): Playwright's WebKit accepts backdrop-filter but does not paint it: steepest step {"0":88,"10":88,"28":88} at 0, 10 and 28 px
 PASS  54 The blur is really painted (Chrome): steepest step between pixels in a panel over hard stripes: 92 at 0 px, 2 at 10 px, 1 at 28 px
-PASS  21 Screenshots: saved 24 files to verification/
-PASS  33 Nothing personal in any tracked or new file: 45 files, by 21 patterns
-62 passed, 0 failed, 1 skipped
+PASS  55 No counter, progress, status tabs, calories or MyZone on Today and Detail, and their stored data stays: 6 screens clean; 2 entries, 3 targets, zone minutes, MEPs and heart rate as stored
+PASS  56 One button starts and finishes: Finish completes and moves on, Undo and Reset timer take it back: Start 01:30 Finish > Week 4 Day B; Undo within 3 s reads 01:33; finished at 02:00, started again, reset, undone
+PASS  57 The clock is big, stays pinned while scrolling, and survives a reload: 72 px at 390, 54 px at 320; on top at the end of every block and at the foot of Detail; 1:12:35 and 10:12:35 clear the button
+PASS  58 Warm-up items tick, are kept per session, and Mark all done moves on to the lifts: Easy bike/row/jog and Snatch balance kept after reload and only on Week 4 Day A; all 13 at once fold it and bring up the lifts; the last single tick does too; a repeat starts empty
+PASS  59 Warm-up sets are folded at first and give the right ramp for all 185 percentage lifts: 185 lifts (76 under 75%, 66 at 75–84%, 43 from 85%), 839 steps; 42 lifts leave out steps at or above their weight; 75% power snatch: 45 lb ×3, 85 lb ×3, 110 lb ×2, 130 lb ×1; a new max moves them live
+PASS  60 Accessories are one circuit, a tap a round, on the ticks stored per set: 118 rounds on 51 sessions list each move with its reps; ticks 101 / 11 / 0 read mixed, mixed, done, and are only written by a tap
+PASS  61 Conditioning is one small line after the circuit: "Conditioning: Zone 2 bike, walk or row, 10 min" in 116 px, ticked once
+PASS  63 A double tap on the clock button counts once: Start twice keeps Week 4 Day A running; Finish twice leaves Week 4 Day B unstarted
+PASS  62 Damaged or missing warm-up data is put right and costs nothing else: none, a string, an object, mixed types, too many, too long
+PASS  21 Screenshots: saved 32 files to verification/
+PASS  33 Nothing personal in any tracked or new file: 53 files, by 21 patterns and 10 private names
+71 passed, 0 failed, 1 skipped

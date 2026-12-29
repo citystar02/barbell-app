@@ -5,7 +5,7 @@ Personal Olympic lifting tracker for iPhone Safari. It is a static site with no 
 - **Publish directory:** `docs/`. All paths are relative, so it works under a subpath such as GitHub Pages `/repo/`.
 - **Run locally:** `npm start`, then open http://localhost:8080.
 - **Install the test browser once:** `npm run verify:install`.
-- **Verify:** `npm run verify`. It drives the app in WebKit at 390x844 and writes screenshots and `report.txt` to `verification/`. The Pale Glass checks also run in Google Chrome, because Playwright's WebKit does not paint `backdrop-filter`. Screens over the made-up test photo go to `node_modules/.photo-shots/` and are never committed.
+- **Verify:** `npm run verify`. It drives the app in WebKit at 390x844 and writes screenshots and `report.txt` to `verification/`. The Pale Glass checks also run in Google Chrome, because Playwright's WebKit does not paint `backdrop-filter`. Screens over the made-up test photo go to `node_modules/.photo-shots/` and are never committed. The privacy check also reads private names from `reference/private-words.txt`, one regular expression per line, which git ignores.
 - **Regenerate icons:** `/usr/bin/python3 scripts/make-icons.py` (needs Pillow).
 
 ## Plan and weights
@@ -19,6 +19,14 @@ Personal Olympic lifting tracker for iPhone Safari. It is a static site with no 
 ## Data
 
 All data is one object in localStorage under `barbell-tracker:v1`. `normalize()` in `docs/app.js` defines its shape and checks everything loaded or imported. A plan session is stored only once it changes.
+
+- `warm` on a workout lists the warm-up items checked off, by name.
+- Sets are stored per lift in `done`. Round 2 of the accessory circuit is set 2 of every accessory, so ticks from before the circuit still count.
+- Calories, active minutes, zone minutes, MEPs and heart rate are no longer shown on Today or Workout Detail. What was logged stays in storage and in backups.
+
+## The session screen
+
+Today and Workout Detail share one session view: the pinned clock with Start and Finish, the warm-up, the lifts, the accessory circuit and the finisher. "Warm-up sets" under a percentage lift uses the ladder in `docs/plan.js` that matches the working percentage. Weights are a percentage of the same full max, rounded to 5 lb, with the 45 lb bar as the minimum. A step at or above the working weight is left out.
 
 ## Background
 
